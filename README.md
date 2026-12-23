@@ -112,6 +112,6 @@ npx wrangler r2 object put music-server/library.json --file library.json --conte
 | `cover.data` | ジャケット画像（Base64） |
 | `lrc` `video` `artistImage` | 歌詞、MV、アーティスト写真のファイル。なければ `null` |
 
-## 権利について
+## ライセンス
 
-曲、動画、歌詞、画像の権利はそれぞれの権利者にあります。このリポジトリには含めていません。
+コードは [MIT ライセンス](LICENSE) です。アプリで扱う曲、動画、歌詞、画像は対象外で、権利はそれぞれの権利者にあります。このリポジトリには含めていません。
