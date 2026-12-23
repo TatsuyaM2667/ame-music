@@ -1,0 +1,117 @@
+# AME Music
+
+自分の音楽ファイルをブラウザで聴くための Web アプリです。検索やシャッフルなどの処理は Zig と Odin で書いて Wasm にし、Cloudflare Pages で動かしています。
+
+https://ame-music.pages.dev/ （ログインが必要。アカウントの作成には招待コードが要ります）
+
+## できること
+
+- 再生、シャッフル、リピート、再生待ちの編集。OS の「再生中」表示とメディアキーに対応
+- 時刻つき歌詞の表示。行を押すとその位置へ移動
+- MV の再生
+- アーティスト、アルバム、プレイリスト、お気に入り、検索
+- 再生履歴とランキング。履歴を他のメンバーに見せるかは各自で選べる
+- 名前とパスワード、または GitHub でログイン
+
+画面左の帯は CD の帯がモチーフで、再生中のジャケットから取った色に変わります。
+
+### キー操作
+
+| キー | 動作 |
+| --- | --- |
+| スペース | 再生 / 一時停止 |
+| `n` / `p` | 次の曲 / 前の曲 |
+| ← / → | 5 秒戻る / 進む |
+| `l` | 歌詞を開く / 閉じる |
+| `/` | 検索 |
+| Esc | MV や再生中の画面を閉じる |
+
+## 構成
+
+| 場所 | 内容 |
+| --- | --- |
+| `src/zig/search.zig` | 検索、シャッフル、ジャケットの色の抽出 |
+| `src/odin/player.odin` | 次の曲の決定、時間の表示 |
+| `public/` | 画面。ビルド不要の JavaScript と CSS |
+| `public/art/` | ジャケット、アーティスト写真、MV の静止画。スクリプトで生成し、リポジトリには入れていない |
+| `functions/api/` | API（Pages Functions） |
+| `server/lib.js` | セッションや招待コードなど、API の共通処理 |
+| `migrations/` | D1 のテーブル定義 |
+| `scripts/` | 曲の一覧と画像を作る Python スクリプト |
+
+曲、歌詞、動画、曲の一覧（`library.json`）は R2 に、アカウントや履歴は D1 に置きます。`/api/auth/` 以外の API はログインしていないと使えません。
+
+## 開発
+
+必要なもの: Zig 0.17、Odin（dev-2026-08）、Node.js 22.5 以降。曲の一覧を作り直すときは Python 3 と Pillow、MV の静止画には ffmpeg も使います。
+
+```sh
+make        # Wasm をビルド（public/wasm/ に出力）
+make test   # Zig、Odin、JavaScript のテスト
+make deploy # ビルドして Cloudflare Pages に公開
+```
+
+`zig` と `odin` に PATH が通っていないときは、場所を渡します。
+
+```sh
+make ZIG=/path/to/zig ODIN=/path/to/odin
+```
+
+`public/wasm/` と `public/art/` はリポジトリに入れていません。Wasm がないとアプリが動かず、画像がないとジャケットなどが表示されないので、クローンしたものを公開する前に両方を用意してください。
+
+## 自分の環境で動かす
+
+1. R2 バケットを用意し、曲などのファイルを入れる。
+2. D1 を作る。
+   ```sh
+   npx wrangler d1 create ame-music
+   ```
+3. `wrangler.toml` の `bucket_name` と `database_id` を自分のものに変える。
+4. テーブルを作り、Pages のプロジェクトと招待コードを登録する。
+   ```sh
+   npx wrangler d1 migrations apply ame-music --remote
+   npx wrangler pages project create ame-music --production-branch main
+   npx wrangler pages secret put INVITE_CODE --project-name ame-music
+   ```
+5. 下の手順で `library.json` を作って R2 に置き、`make deploy` で公開する。
+
+招待コードを登録しないと、誰もアカウントを作れません。
+
+### GitHub ログイン（任意）
+
+[OAuth App を作り](https://github.com/settings/applications/new)、Authorization callback URL を `https://<サイト>/api/auth/github` にします。次の 2 つを登録して公開し直すと、ログイン画面にボタンが出ます。
+
+```sh
+npx wrangler pages secret put GITHUB_CLIENT_ID --project-name ame-music
+npx wrangler pages secret put GITHUB_CLIENT_SECRET --project-name ame-music
+```
+
+## 曲を追加する
+
+曲の情報をまとめた `music_index.json` から、画像と `library.json` を作ります。
+
+```sh
+# MV を追加したときだけ。2 つ目は動画のあるフォルダか URL の前半
+python3 scripts/build_posters.py music_index.json videos/
+
+# 3 つ目はアーティスト写真のフォルダ。新しい写真がなければ省略できる
+python3 scripts/build_library.py music_index.json library.json artists/
+
+make deploy
+npx wrangler r2 object put music-server/library.json --file library.json --content-type application/json --remote
+```
+
+`music_index.json` は曲ごとのオブジェクトの配列です。
+
+| 項目 | 内容 |
+| --- | --- |
+| `path` | 曲のファイル。R2 のキーと同じ（先頭の `/` は無視） |
+| `title` `artist` `album` | 曲名など。`artist` は `,` `、` `/` `feat.` で区切ると別々のアーティストになる |
+| `duration` | 長さ（秒） |
+| `date` | 追加した日時（UNIX 時間のミリ秒）。新しい順の並びに使う |
+| `cover.data` | ジャケット画像（Base64） |
+| `lrc` `video` `artistImage` | 歌詞、MV、アーティスト写真のファイル。なければ `null` |
+
+## 権利について
+
+曲、動画、歌詞、画像の権利はそれぞれの権利者にあります。このリポジトリには含めていません。

@@ -5,3 +5,8 @@ __pycache__/
 .env*
 # built by `make`
 /public/wasm/
+# inputs and output of scripts/build_library.py; library.json lives in R2
+/library.json
+/music_index.json
+# covers and photos belong to their owners; made by scripts/
+/public/art/
