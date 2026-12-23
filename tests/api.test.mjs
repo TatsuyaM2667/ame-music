@@ -171,7 +171,7 @@ test("admin: only administrators edit; edits merge, undo, and rename liked album
     assert.equal((await save(a, [{ key: "x", patch }])).status, 400, JSON.stringify(patch));
   }
   await call("POST", "/api/likes", { cookie: b, body: { kind: "album", id: "Old", on: true } });
-  await save(a, [{ key: "x", patch: { album: "New" } }], { from: "Old", to: "New" });
+  await save(a, [{ key: "x", patch: { album: "New" } }], { kind: "album", from: "Old", to: "New" });
   assert.deepEqual((await call("GET", "/api/me", { cookie: b })).data.likes, [{ kind: "album", id: "New" }]);
 });
 
@@ -184,6 +184,22 @@ test("artist profiles: edits merge, go back to automatic, and links must be web 
   assert.equal(await edit({ site: "javascript:alert(1)" }), 400);
   assert.equal(await edit({ site: "https://example.com/", bio: null }), 200);
   assert.deepEqual(await seen(), { Eve: { photo: "u/0123456789abcdef", site: "https://example.com/" } });
+});
+
+test("renaming an artist moves the likes and the profile", async () => {
+  const cookie = await join("aa");
+  env.DB.raw.exec("UPDATE users SET admin = 1");
+  await call("POST", "/api/likes", { cookie, body: { kind: "artist", id: "Old", on: true } });
+  await call("PATCH", "/api/admin/artist", { cookie, body: { name: "Old", edit: { bio: "b", photo: "artist-0123456789abcdef" } } });
+  const rename = (from, to, kind = "artist") => call("PATCH", "/api/admin/tracks", { cookie, body: { edits: [{ key: "x", patch: { artist: to } }], renamed: { kind, from, to } } });
+  assert.equal((await rename("Old", "New", "track")).status, 400);
+  assert.equal((await rename("Old", "New")).status, 200);
+  assert.deepEqual((await call("GET", "/api/me", { cookie })).data.likes, [{ kind: "artist", id: "New" }]);
+  await call("PATCH", "/api/admin/artist", { cookie, body: { name: "Other", edit: { bio: "o" } } });
+  await rename("Other", "New");
+  assert.deepEqual((await call("GET", "/api/edits", { cookie })).data, {
+    tracks: { x: { artist: "New" } }, artists: { New: { bio: "b", photo: "artist-0123456789abcdef" } },
+  });
 });
 
 test("pictures: listed from the bucket, only JPEGs are stored, and they are served without a session", async () => {

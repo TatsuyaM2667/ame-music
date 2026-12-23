@@ -194,7 +194,10 @@ export function toggleNowPlaying() {
   };
   if (document.startViewTransition && !calm.matches) {
     document.startViewTransition(toggle).ready.catch(() => {}); // rejects when a second click skips it
-  } else toggle();
+  } else if ($("np-view").hidden) {
+    toggle();
+    motion($("np-view"), { translate: ["0 100%", "0 0"] }, { duration: 450 });
+  } else motion($("np-view"), { translate: [$("np-view").style.translate || "0 0", "0 100%"] }, { duration: 260 }).then(toggle);
 }
 // Swipe down to close. Swipes on the lyrics scroll them instead.
 let drag = null;

@@ -1,6 +1,6 @@
 import assert from "node:assert/strict";
 import test from "node:test";
-import { buildCatalog, splitArtists, tally } from "../public/catalog.js";
+import { renameArtist, buildCatalog, splitArtists, tally } from "../public/catalog.js";
 
 const track = (key, artist, album) => ({ key, title: key, artist, album, art: null, added: 1 });
 
@@ -37,4 +37,10 @@ test("edits: names, order, pictures and years apply, and come off again", () => 
   assert.deepEqual([...plain.albums.keys()], ["X", "Y"]);
   assert.deepEqual(plain.albums.get("X").tracks.map((t) => t.title), ["1", "2", "3"]);
   assert.equal(plain.albums.get("X").year, undefined);
+});
+
+test("renameArtist: changes only that artist and keeps the separators", () => {
+  assert.equal(renameArtist("A feat. B、C / A", "A", "Z"), "Z feat. B、C / Z");
+  assert.equal(renameArtist("AB, A", "A", "Z"), "AB, Z");
+  assert.equal(renameArtist("AB", "A", "Z"), "AB");
 });

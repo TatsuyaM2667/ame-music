@@ -1,8 +1,13 @@
+const SEPARATOR = /(\s*[,、/]\s*|\s+(?:feat|ft)\.?\s+)/i; // the group keeps separators when splitting
+
 /** "A, B feat. C" -> ["A", "B", "C"], without repeats. */
 export function splitArtists(text) {
-  const names = text.split(/\s*[,、/]\s*|\s+(?:feat|ft)\.?\s+/i).map((s) => s.trim()).filter(Boolean);
+  const names = text.split(SEPARATOR).filter((_, i) => i % 2 === 0).map((s) => s.trim()).filter(Boolean);
   return [...new Set(names)];
 }
+
+/** Replaces one artist in "A, B feat. C" and leaves the others and the separators as they are. */
+export const renameArtist = (text, from, to) => text.split(SEPARATOR).map((s, i) => (i % 2 === 0 && s.trim() === from ? to : s)).join("");
 
 const group = (map, key, make) => map.get(key) ?? map.set(key, make()).get(key);
 
@@ -41,7 +46,7 @@ export function buildCatalog({ tracks, artists: images = {} }, edits = { tracks:
     const owner = album.tracks[0].artists.find((a) => album.tracks.every((t) => t.artists.includes(a)));
     album.artist = names.size === 1 ? album.tracks[0].artist : owner ?? "さまざまなアーティスト";
   }
-  return { tracks, byKey, albums, artists };
+  return { tracks, byKey, albums, artists, photos: images };
 }
 
 /** Sums per-track counts [{ key, n }] by whatever names `namesOf` gives a track, highest first. */

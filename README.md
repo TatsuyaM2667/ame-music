@@ -12,9 +12,10 @@ https://ame-music.pages.dev/ （ログインが必要。アカウントの作成
 - アーティスト、アルバム、プレイリスト、お気に入り、検索
 - アーティスト紹介。文章は Wikipedia、活動開始や出身などは Wikidata から表示するときに取得する
 - 音に合わせて動くビジュアライザー（バー、波形、雨）
-- 管理画面。曲名、アルバム名、曲順、発売年、ジャケット、アーティスト写真と紹介を変えられる
+- 管理画面。曲名、アーティスト名、アルバム名、曲順、発売年、ジャケット、アーティスト写真と紹介を変えられる
 - 再生履歴とランキング。履歴を他のメンバーに見せるかは各自で選べる
 - 名前とパスワード、または GitHub でログイン
+- Linux 用のデスクトップアプリ
 
 画面左の帯は CD の帯がモチーフで、再生中のジャケットから取った色に変わります。
 
@@ -36,6 +37,7 @@ https://ame-music.pages.dev/ （ログインが必要。アカウントの作成
 | --- | --- |
 | `src/zig/search.zig` | 検索、シャッフル、ジャケットの色の抽出、ビジュアライザーの帯域分け |
 | `src/odin/player.odin` | 次の曲の決定、時間の表示 |
+| `native/` | Linux 用のデスクトップアプリ（Zig、GTK 4、WebKitGTK） |
 | `public/` | 画面。ビルド不要の JavaScript と CSS |
 | `public/art/` | ジャケット、アーティスト写真、MV の静止画。スクリプトで生成し、リポジトリには入れていない |
 | `functions/api/` | API（Pages Functions） |
@@ -62,6 +64,19 @@ make ZIG=/path/to/zig ODIN=/path/to/odin
 ```
 
 `public/wasm/` と `public/art/` はリポジトリに入れていません。Wasm がないとアプリが動かず、画像がないとジャケットなどが表示されないので、クローンしたものを公開する前に両方を用意してください。
+
+## デスクトップアプリ（Linux）
+
+サイトを専用のウィンドウで開くアプリです。ログインと保存データはブラウザとは別で、曲名の通知とメディアキー（MPRIS）に対応しています。Chimera Linux（musl、Wayland）で確認しています。
+
+必要なもの: Zig 0.17、GTK 4 と WebKitGTK 6.0 の開発用パッケージ（Chimera では `webkitgtk4-devel`）、pkg-config、C コンパイラ。
+
+```sh
+make install-app    # ~/.local に入れて、アプリランチャーに登録する
+make uninstall-app
+```
+
+`F5` で再読み込み、`Ctrl+Q` で終了します。自分のサイトで使うときは、`native/main.zig` の `site` を書き換えるか、環境変数 `AME_MUSIC_URL` で URL を渡します。
 
 ## 自分の環境で動かす
 

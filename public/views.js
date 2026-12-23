@@ -251,7 +251,7 @@ function library(tab = "tracks") {
           button("シャッフル", "shuffle", () => player.playShuffled(tracks))), trackList(tracks))));
     },
   }[tab];
-  return content ? [h("h1", null, "ライブラリ"), nav, content()] : null;
+  return content ? [h("div.library", null, h("h1", null, "ライブラリ"), nav, content())] : null;
 }
 
 function album(name) {

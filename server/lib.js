@@ -16,8 +16,8 @@ export async function body(request) {
 
 export const isKey = (key) => typeof key === "string" && key.length > 0 && key.length <= 1024;
 
-/** Id of a picture: a file in public/art, or "u/..." for one added on the admin page. */
-export const isArt = (v) => typeof v === "string" && /^(u\/)?[0-9a-f]{16}$/.test(v);
+/** Id of a picture: a file in public/art ("artist-..." for photos), or "u/..." for one added on the admin page. */
+export const isArt = (v) => typeof v === "string" && /^(u\/|artist-)?[0-9a-f]{16}$/.test(v);
 
 export async function createSession(env, userId) {
   const token = randomHex(32);

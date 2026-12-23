@@ -1,4 +1,5 @@
 // Admin page: names, album order, pictures and artist profiles. Edits are laid over library.json, never written into it.
+import { renameArtist, splitArtists } from "./catalog.js";
 import { $, artUrl, cover, h, toast } from "./dom.js";
 import { objectUrl, player } from "./player.js";
 import { api, attempt, store } from "./store.js";
@@ -232,7 +233,7 @@ function editAlbum(name) {
       } }));
       const from = a.name;
       if (album !== from) history.replaceState(null, "", link("admin", "album", album));
-      await saveTracks(edits, album !== from ? { from, to: album } : undefined).catch((err) => {
+      await saveTracks(edits, album !== from ? { kind: "album", from, to: album } : undefined).catch((err) => {
         history.replaceState(null, "", link("admin", "album", from));
         throw err;
       });
@@ -244,7 +245,7 @@ function editAlbum(name) {
     a.tracks.some(edited) && undoButton("このアルバムの全曲の変更を元に戻しますか？曲名やアーティスト名の変更も戻ります。", async () => {
       const to = a.tracks[0].orig.album;
       if (to !== a.name) history.replaceState(null, "", link("admin", "album", to));
-      await saveTracks(undoAll(a.tracks), to !== a.name ? { from: a.name, to } : undefined);
+      await saveTracks(undoAll(a.tracks), to !== a.name ? { kind: "album", from: a.name, to } : undefined);
     }),
   ];
 }
@@ -256,8 +257,18 @@ async function editArtist(name) {
   const now = { ...auto, ...a.edit };
   const photo = pictureField("写真", a.image, a.photo, a.name, PHOTO);
   const fields = ["bio", "since", "origin", "genres", "site"];
-  const save = async (edit) => {
-    await api("admin/artist", "PATCH", { name, edit });
+  const save = async (edit, to = name) => {
+    if (to !== name) {
+      if (splitArtists(to)[0] !== to) throw new Error("アーティスト名に「,」「、」「/」「feat.」は使えません");
+      // The library's photo belongs to the old name, so it moves along as an edit, unless it is the new name's own.
+      if (edit.photo === undefined && a.image && !cat.artists.get(to)?.image) edit.photo = a.image === cat.photos[to] ? null : a.image;
+      await api("admin/tracks", "PATCH", {
+        edits: a.tracks.map((t) => ({ key: t.key, patch: { artist: differs(t, "artist", renameArtist(t.artist, name, to)) } })),
+        renamed: { kind: "artist", from: name, to },
+      });
+      history.replaceState(null, "", link("admin", "artist", to));
+    }
+    await api("admin/artist", "PATCH", { name: to, edit });
     await reload();
     toast("保存しました");
   };
@@ -271,8 +282,9 @@ async function editArtist(name) {
       ...Object.fromEntries(fields.map((f) => [f, v[f].replaceAll("\r\n", "\n").trim()])
         .filter(([f, x]) => x !== (now[f] ?? "")).map(([f, x]) => [f, x === (auto[f] ?? "") ? null : x])),
       ...(photo.value() !== undefined && { photo: photo.value() }),
-    }),
+    }, v.name.trim()),
     photo.el,
+    field(`アーティスト名（${a.tracks.length}曲に反映。ほかのアーティストと同じ名前にすると1つにまとまる）`, "name", a.name, { required: true, maxLength: 200 }),
     h("label", null, "紹介文", h("textarea", { name: "bio", rows: 9, maxLength: 5000, value: now.bio ?? "" })),
     field("活動開始", "since", now.since, { maxLength: 100 }),
     field("出身", "origin", now.origin, { maxLength: 100 }),

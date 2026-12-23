@@ -1,0 +1,15 @@
+[Desktop Entry]
+Type=Application
+Name=AME Music
+GenericName=Music Player
+GenericName[ja]=音楽プレーヤー
+Comment=Listen to your own music library
+Comment[ja]=自分の音楽ライブラリを聴く
+Exec=ame-music
+TryExec=ame-music
+Icon=io.github.tatsuyam2667.AmeMusic
+Terminal=false
+Categories=AudioVideo;Audio;Player;
+Keywords=music;song;player;ame;音楽;曲;雨;
+StartupNotify=true
+StartupWMClass=io.github.tatsuyam2667.AmeMusic
