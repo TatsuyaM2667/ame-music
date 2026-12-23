@@ -1,0 +1,17 @@
+name = "ame-music"
+pages_build_output_dir = "public"
+compatibility_date = "2026-12-01"
+
+# R2 bucket holding the audio files and the library JSON.
+[[r2_buckets]]
+binding = "MUSIC"
+bucket_name = "music-server"
+
+[vars]
+# Object key of the library JSON inside the bucket. Change this to the real key.
+LIBRARY_KEY = "library.json"
+
+[[d1_databases]]
+binding = "DB"
+database_name = "ame-music"
+database_id = "f04f89d6-835e-418b-b3da-d249f3466f12"

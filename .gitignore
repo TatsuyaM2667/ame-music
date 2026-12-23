@@ -1,0 +1,7 @@
+.wrangler/
+node_modules/
+__pycache__/
+.dev.vars
+.env*
+# built by `make`
+/public/wasm/

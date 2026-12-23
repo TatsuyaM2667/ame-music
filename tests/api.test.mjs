@@ -1,0 +1,149 @@
+import assert from "node:assert/strict";
+import { readFileSync } from "node:fs";
+import { DatabaseSync } from "node:sqlite";
+import test, { beforeEach } from "node:test";
+import * as guard from "../functions/api/_middleware.js";
+import * as media from "../functions/api/[[path]].js";
+import * as auth from "../functions/api/auth/[action].js";
+import * as github from "../functions/api/auth/github.js";
+import * as likes from "../functions/api/likes.js";
+import * as me from "../functions/api/me.js";
+import * as playlists from "../functions/api/playlists/[[id]].js";
+import * as plays from "../functions/api/plays.js";
+import * as ranking from "../functions/api/ranking.js";
+
+// Minimal D1 stand-in over SQLite, so the real SQL and schema are exercised.
+function d1() {
+  const db = new DatabaseSync(":memory:");
+  for (const file of ["0001_init", "0002_github"]) db.exec(readFileSync(new URL(`../migrations/${file}.sql`, import.meta.url), "utf8"));
+  const prepare = (sql, args = []) => ({
+    bind: (...a) => prepare(sql, a),
+    first: async () => db.prepare(sql).get(...args) ?? null,
+    all: async () => ({ results: db.prepare(sql).all(...args) }),
+    run: async () => ({ meta: { changes: Number(db.prepare(sql).run(...args).changes) } }),
+  });
+  return { prepare, batch: (list) => Promise.all(list.map((s) => s.all())) };
+}
+
+let env;
+beforeEach(() => {
+  env = { DB: d1(), INVITE_CODE: "rain", MUSIC: { get: async () => null } };
+});
+
+async function call(method, path, { body, cookie, origin = "https://x" } = {}) {
+  const url = new URL(path, "https://x");
+  const [, , head, tail] = url.pathname.split("/");
+  const [mod, params] = {
+    auth: tail === "github" ? [github, {}] : [auth, { action: tail }], me: [me, {}], likes: [likes, {}], plays: [plays, {}], ranking: [ranking, {}],
+    playlists: [playlists, { id: tail && [tail] }],
+  }[head] ?? [media, {}];
+  const request = new Request(url, { method, body: body && JSON.stringify(body), headers: { origin, ...(cookie && { cookie }) } });
+  const data = {};
+  const next = () => mod[`onRequest${method[0]}${method.slice(1).toLowerCase()}`]({ request, env, params, data });
+  const res = await guard.onRequest({ request, env, data, next });
+  const type = res.headers.get("content-type") ?? "";
+  return { status: res.status, data: type.includes("json") ? await res.json() : null, cookie: res.headers.getSetCookie().at(-1)?.split(";")[0], location: res.headers.get("location") };
+}
+
+const secret = (c) => c.repeat(64);
+const join = async (name, c = "a") => (await call("POST", "/api/auth/signup", { body: { name, secret: secret(c), invite: "rain" } })).cookie;
+
+test("music and personal data need a session", async () => {
+  for (const p of ["/api/library", "/api/audio?key=a", "/api/me", "/api/plays?who=all", "/api/ranking"]) {
+    assert.equal((await call("GET", p)).status, 401, p);
+  }
+  assert.equal((await call("GET", "/api/audio?key=a", { cookie: await join("ame") })).status, 404); // past the guard
+});
+
+test("sign up needs the invite code and a free name; login checks the password", async () => {
+  const signup = (body) => call("POST", "/api/auth/signup", { body: { name: "ame", secret: secret("a"), invite: "rain", ...body } });
+  assert.equal((await signup({ invite: "no" })).status, 403);
+  assert.equal((await signup({ name: "<b>" })).status, 400);
+  assert.equal((await signup()).status, 200);
+  assert.equal((await signup({ name: "AME" })).status, 409);
+  const login = (c) => call("POST", "/api/auth/login", { body: { name: "Ame", secret: secret(c) } });
+  assert.equal((await login("b")).status, 401);
+  const { cookie } = await login("a");
+  assert.equal((await call("GET", "/api/me", { cookie })).data.name, "ame");
+  await call("POST", "/api/auth/logout", { cookie });
+  assert.equal((await call("GET", "/api/me", { cookie })).status, 401);
+  env.INVITE_CODE = undefined;
+  assert.equal((await signup({ name: "other", invite: undefined })).status, 403);
+});
+
+test("repeated failures are blocked; other sites cannot post", async () => {
+  await join("ame");
+  for (let i = 0; i < 20; i++) await call("POST", "/api/auth/login", { body: { name: "ame", secret: secret("b") } });
+  assert.equal((await call("POST", "/api/auth/login", { body: { name: "ame", secret: secret("a") } })).status, 429);
+  assert.equal((await call("POST", "/api/auth/logout", { origin: "https://evil" })).status, 403);
+});
+
+test("history and ranking include only members who share", async () => {
+  const [a, b] = [await join("aa"), await join("bb")];
+  for (const [cookie, key] of [[a, "x"], [a, "x"], [b, "y"]]) assert.equal((await call("POST", "/api/plays", { cookie, body: { key } })).status, 200);
+  const all = () => call("GET", "/api/ranking?who=all&days=7", { cookie: a }).then((r) => r.data);
+  assert.deepEqual((await all()).tracks, [{ key: "x", n: 2 }, { key: "y", n: 1 }]);
+  await call("PATCH", "/api/me", { cookie: b, body: { share: false } });
+  assert.deepEqual(await all(), { tracks: [{ key: "x", n: 2 }], listeners: [{ name: "aa", n: 2 }] });
+  assert.equal((await call("GET", "/api/plays?who=all", { cookie: b })).data.length, 2);
+  assert.deepEqual((await call("GET", "/api/plays", { cookie: b })).data.map((p) => p.key), ["y"]);
+});
+
+test("playlists: only the owner edits, others see shared ones; likes toggle", async () => {
+  const [a, b] = [await join("aa"), await join("bb")];
+  const { id } = (await call("POST", "/api/playlists", { cookie: a, body: { name: " 雨の日 ", tracks: ["x"] } })).data;
+  const seen = async (cookie) => (await call("GET", "/api/me", { cookie })).data.playlists;
+  assert.equal((await seen(b)).length, 0);
+  assert.equal((await call("PATCH", `/api/playlists/${id}`, { cookie: b, body: { name: "z" } })).status, 404);
+  assert.equal((await call("DELETE", `/api/playlists/${id}`, { cookie: b })).status, 404);
+  await call("PATCH", `/api/playlists/${id}`, { cookie: a, body: { shared: true, tracks: ["x", "y"] } });
+  assert.deepEqual(await seen(b), [{ id, name: "雨の日", tracks: ["x", "y"], shared: true, owner: "aa", mine: false }]);
+  assert.equal((await call("PATCH", `/api/playlists/${id}`, { cookie: a, body: { tracks: "x" } })).status, 400);
+  await call("DELETE", `/api/playlists/${id}`, { cookie: a });
+  assert.equal((await seen(a)).length, 0);
+
+  const like = (on) => call("POST", "/api/likes", { cookie: a, body: { kind: "track", id: "x", on } });
+  await like(true); await like(true);
+  assert.deepEqual((await call("GET", "/api/me", { cookie: a })).data.likes, [{ kind: "track", id: "x" }]);
+  await like(false);
+  assert.deepEqual((await call("GET", "/api/me", { cookie: a })).data.likes, []);
+});
+
+test("GitHub: the first visit needs the invite code, later ones do not, and an account can be connected", async (t) => {
+  let who = { id: 7, login: "ame" };
+  t.mock.method(globalThis, "fetch", async (url) => Response.json(String(url).includes("access_token") ? { access_token: "t" } : who));
+  const start = (invite, cookie) => call("POST", "/api/auth/github", { cookie, body: { invite } });
+  assert.equal((await start("rain")).status, 503); // not configured
+  const offered = async () => (await call("GET", "/api/auth/methods")).data.github;
+  assert.equal(await offered(), false);
+  Object.assign(env, { GITHUB_CLIENT_ID: "id", GITHUB_CLIENT_SECRET: "s" });
+  assert.equal(await offered(), true);
+  const visit = async (invite, session) => {
+    const { data, cookie } = await start(invite, session);
+    const state = new URL(data.url).searchParams.get("state");
+    return call("GET", `/api/auth/github?code=c&state=${state}`, { cookie: [cookie, session].filter(Boolean).join("; ") });
+  };
+  const name = async (cookie) => (await call("GET", "/api/me", { cookie })).data.name;
+
+  assert.equal((await start("no")).status, 403);
+  assert.equal((await visit("")).location, "/?github=invite");
+  const forged = `__Host-github=${"a".repeat(64)}.no`;
+  assert.equal((await call("GET", `/api/auth/github?code=c&state=${"a".repeat(64)}`, { cookie: forged })).location, "/?github=invite");
+  assert.equal((await call("GET", "/api/auth/github?code=c&state=b", { cookie: forged })).location, "/?github=failed");
+  assert.equal((await call("GET", "/api/auth/github?code=c&state=")).location, "/?github=failed");
+
+  const joined = await visit("rain");
+  assert.equal(joined.location, "/");
+  assert.equal(await name(joined.cookie), "ame");
+  assert.equal((await call("POST", "/api/auth/login", { body: { name: "ame", secret: secret("a") } })).status, 401);
+  who = { id: 7, login: "renamed" };
+  assert.equal(await name((await visit("")).cookie), "ame");
+  who = { id: 8, login: "ame" };
+  assert.match(await name((await visit("rain")).cookie), /^ame-[0-9a-f]{6}$/);
+
+  const other = await join("other");
+  assert.equal((await visit("", other)).location, "/?github=taken");
+  who = { id: 9, login: "x" };
+  assert.equal((await visit("", other)).location, "/?github=linked");
+  assert.equal(await name((await visit("")).cookie), "other");
+});
