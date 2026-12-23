@@ -5,10 +5,10 @@ import { REPEAT, nextIndex, prevIndex, shuffled } from "./wasm.js";
 export const audio = $("audio");
 export const objectUrl = (key) => `/api/audio?key=${encodeURIComponent(key)}`; // serves any R2 object, lyrics too
 
-const saved = (key, fallback) => {
+export const saved = (key, fallback) => {
   try { return JSON.parse(localStorage.getItem(key)) ?? fallback; } catch { return fallback; }
 };
-const save = (key, value) => {
+export const save = (key, value) => {
   try { localStorage.setItem(key, JSON.stringify(value)); } catch { /* private window: settings just reset */ }
 };
 

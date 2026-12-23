@@ -1,0 +1,327 @@
+// Admin page: names, album order, pictures and artist profiles. Edits are laid over library.json, never written into it.
+import { $, artUrl, cover, h, toast } from "./dom.js";
+import { objectUrl, player } from "./player.js";
+import { api, attempt, store } from "./store.js";
+import { ask, button, cat, empty, link, loadCatalog, tabs } from "./views.js";
+import { search as match } from "./wasm.js";
+import { lookUp } from "./wiki.js";
+
+const COVER = [112, 512];
+const PHOTO = [400];
+
+// ---- Saving ------------------------------------------------------------
+
+async function reload() {
+  await loadCatalog();
+  if (player.current) player.emit("track"); // the bar and the sheet show the new names
+  dispatchEvent(new Event("hashchange"));
+}
+
+/** What to send for a field: null once it is back to what library.json says. */
+const differs = (track, field, value) => (value === track.orig[field] ? null : value);
+
+async function saveTracks(edits, renamed) {
+  await api("admin/tracks", "PATCH", { edits, renamed });
+  await reload();
+  toast("保存しました");
+}
+
+const undoAll = (tracks) => tracks.map((t) => ({ key: t.key, patch: { title: null, artist: null, album: null, art: null, no: null, year: null } }));
+const edited = (t) => ["title", "artist", "album", "art", "no", "year"].some((f) => t[f] !== t.orig[f]);
+
+// ---- Pictures ----------------------------------------------------------
+
+/** Cuts a square out of the middle, makes each size and stores them. Returns the new id. */
+async function upload(blob, sizes) {
+  const image = await createImageBitmap(blob).catch(() => {
+    throw new Error("この画像は読み込めません。JPEG、PNG、WebPを試してください");
+  });
+  const side = Math.min(image.width, image.height);
+  const form = new FormData();
+  for (const size of sizes) {
+    const canvas = Object.assign(document.createElement("canvas"), { width: size, height: size });
+    const ctx = canvas.getContext("2d");
+    ctx.fillStyle = "#fff"; // JPEG has no transparency
+    ctx.fillRect(0, 0, size, size);
+    ctx.imageSmoothingQuality = "high";
+    ctx.drawImage(image, (image.width - side) / 2, (image.height - side) / 2, side, side, 0, 0, size, size);
+    form.set(String(size), await new Promise((done) => canvas.toBlob(done, "image/jpeg", 0.86)));
+  }
+  return (await api("admin/images", "POST", form)).id;
+}
+
+async function download(url) {
+  const res = await fetch(url);
+  if (!res.ok) throw new Error("画像を読み込めませんでした");
+  return res.blob();
+}
+
+/** Lets the user pick a picture from the app, from R2 or from this device. Resolves to its id, or null. */
+function choosePicture(sizes) {
+  const dialog = $("dialog");
+  return new Promise((resolve) => {
+    let picked = null;
+    const finish = (make) => attempt(async () => {
+      note.textContent = "画像を準備しています…";
+      try {
+        picked = await make();
+        dialog.close();
+      } finally {
+        note.textContent = "";
+      }
+    });
+    const sources = {
+      async app() {
+        const covers = new Map(); // one entry per picture, named after the first album that has it
+        for (const t of cat.tracks) for (const art of [t.art, t.orig.art]) {
+          if (art && !covers.has(art)) covers.set(art, t.album === "Unknown" ? t.title : t.album);
+        }
+        return [...covers].map(([art, name]) => ({
+          name, src: artUrl(art, 112),
+          // Covers already have the sizes a cover needs; an artist photo is cut anew.
+          pick: async () => (sizes === COVER ? art : upload(await download(artUrl(art, 512)), sizes)),
+        }));
+      },
+      r2: async () => (await api("admin/images")).map((key) => ({
+        name: key, src: objectUrl(key), pick: async () => upload(await download(objectUrl(key)), sizes),
+      })),
+    };
+    const note = h("p.hint", { role: "status" });
+    const results = h("div.pictures");
+    const query = h("input", { type: "search", placeholder: "名前でしぼり込む", "aria-label": "名前でしぼり込む" });
+    let items = [];
+    const fill = () => {
+      const found = match(items, (i) => i.name, query.value);
+      results.replaceChildren(...found.map((i) => h("button", { type: "button", title: i.name, onclick: () => finish(i.pick) },
+        h("img", { loading: "lazy", alt: "", src: i.src }), h("small", null, i.name))));
+      if (!found.length) results.replaceChildren(h("p.hint", null, "画像が見つかりません。"));
+    };
+    const show = (source) => attempt(async () => {
+      for (const b of dialog.querySelectorAll("[data-source]")) b.setAttribute("aria-pressed", b.getAttribute("data-source") === source);
+      results.replaceChildren(h("p.hint", null, "読み込んでいます…"));
+      items = await sources[source]();
+      fill();
+    });
+    query.oninput = fill;
+    const file = h("input", { type: "file", accept: "image/*", onchange: () => file.files[0] && finish(() => upload(file.files[0], sizes)) });
+    dialog.replaceChildren(h("div.picker", null,
+      h("h2", null, "画像を選ぶ"),
+      h("div.actions", null,
+        h("button.btn", { type: "button", "data-source": "app", onclick: () => show("app") }, "アプリ内のジャケット"),
+        h("button.btn", { type: "button", "data-source": "r2", onclick: () => show("r2") }, "R2の画像"),
+        h("label.btn", null, "この端末から選ぶ", file)),
+      query, note, results,
+      h("div.actions", null, h("button.btn", { type: "button", onclick: () => dialog.close() }, "キャンセル"))));
+    dialog.classList.add("big");
+    dialog.onclose = () => {
+      dialog.classList.remove("big");
+      dialog.replaceChildren(); // stops loading the pictures
+      resolve(picked);
+    };
+    dialog.showModal();
+    show("app");
+  });
+}
+
+/** Preview with a button. `value()` gives the chosen id, null for the original, or undefined when untouched. */
+function pictureField(label, current, original, name, sizes) {
+  const size = sizes.at(-1);
+  let chosen;
+  const preview = h("div.preview");
+  const show = (art) => preview.replaceChildren(cover(art, name, size, "art"));
+  show(current);
+  const el = h("div.picture", null, preview, h("div", null, h("b", null, label), h("div.actions", null,
+    button("画像を変える", null, () => attempt(async () => {
+      const id = await choosePicture(sizes);
+      if (id) show((chosen = id));
+    }), { type: "button" }),
+    current !== original && button("元の画像に戻す", null, () => show(((chosen = null), original)), { type: "button" }))));
+  return { el, value: () => chosen };
+}
+
+// ---- Forms -------------------------------------------------------------
+
+const field = (label, name, value, props) => h("label", null, label, h("input", { name, value: value ?? "", autocomplete: "off", ...props }));
+
+function form(submit, ...children) {
+  const save = h("button.btn.main", null, "保存");
+  return h("form.form", { onsubmit: async (e) => {
+    e.preventDefault();
+    save.disabled = true;
+    await attempt(() => submit(Object.fromEntries(new FormData(e.target))));
+    save.disabled = false;
+  } }, children, h("div.actions", null, save));
+}
+
+const undoButton = (question, run) => button("元に戻す", null, async () => {
+  if (await ask(question, "元に戻す")) attempt(run);
+}, { type: "button" });
+
+const yearOf = (text) => (text.trim() ? Number(text) : null);
+const back = (tab, label) => h("p", null, h("a", { href: link("admin", tab) }, `← ${label}の一覧`));
+
+function editTrack(key) {
+  const t = cat.byKey.get(key);
+  if (!t) return null;
+  const art = pictureField("ジャケット", t.art, t.orig.art, t.title, COVER);
+  return [
+    back("tracks", "曲"),
+    h("h1", null, t.title),
+    form((v) => {
+      const patch = { year: yearOf(v.year) };
+      for (const f of ["title", "artist"]) patch[f] = differs(t, f, v[f].trim());
+      patch.album = differs(t, "album", v.album.trim() || "Unknown");
+      if (art.value() !== undefined) patch.art = art.value() === t.orig.art ? null : art.value();
+      return saveTracks([{ key, patch }]);
+    },
+    art.el,
+    field("曲名", "title", t.title, { required: true, maxLength: 300 }),
+    field("アーティスト（複数は「, 」で区切る）", "artist", t.artist, { required: true, maxLength: 300 }),
+    field("アルバム（空にするとアルバムなし）", "album", t.album === "Unknown" ? "" : t.album, { maxLength: 300 }),
+    field("発売年", "year", t.year, { type: "number", min: 1000, max: 9999 })),
+    h("p.hint", null, `ファイル: ${key}`),
+    edited(t) && undoButton("この曲の変更をすべて元に戻しますか？", () => saveTracks(undoAll([t]))),
+  ];
+}
+
+function editAlbum(name) {
+  const a = cat.albums.get(name);
+  if (!a) return null;
+  const original = a.tracks.find((t) => t.orig.art)?.orig.art ?? null;
+  const art = pictureField("ジャケット（全曲に反映）", a.art, original, a.name, COVER);
+  const move = (li, by) => {
+    const to = by < 0 ? li.previousElementSibling : li.nextElementSibling;
+    if (to) by < 0 ? to.before(li) : to.after(li);
+  };
+  let dragged = null;
+  const row = (t) => {
+    const arrow = (label, by) => h("button.round", { type: "button", "aria-label": `${t.title}を${label}`, title: label, onclick: (e) => {
+      move(li, by);
+      e.currentTarget.focus(); // moving the row drops the focus
+    } }, by < 0 ? "↑" : "↓");
+    const li = h("li", { "data-track": t.key },
+      h("span.grip", { draggable: true, title: "ドラッグで並べ替え", ondragstart: (e) => {
+        dragged = li;
+        e.dataTransfer.effectAllowed = "move";
+        e.dataTransfer.setData("text/plain", ""); // Firefox needs some data
+        e.dataTransfer.setDragImage(li, 10, 10);
+      }, ondragend: () => (dragged = null) }, "⠿"),
+      h("input", { value: t.title, required: true, maxLength: 300, "aria-label": `${t.title}の曲名` }),
+      arrow("上へ", -1), arrow("下へ", 1));
+    li.ondragover = (e) => {
+      if (!dragged) return;
+      e.preventDefault();
+      if (dragged === li) return;
+      const box = li.getBoundingClientRect();
+      e.clientY < box.top + box.height / 2 ? li.before(dragged) : li.after(dragged);
+    };
+    return li;
+  };
+  const list = h("ol.order", null, a.tracks.map(row));
+  return [
+    back("albums", "アルバム"),
+    h("h1", null, a.name),
+    form(async (v) => {
+      const rows = [...list.children].map((li) => ({ t: cat.byKey.get(li.getAttribute("data-track")), title: li.querySelector("input").value.trim() }));
+      const moved = rows.some(({ t }, i) => t !== a.tracks[i]);
+      const album = v.name.trim();
+      const edits = rows.map(({ t, title }, i) => ({ key: t.key, patch: {
+        title: differs(t, "title", title), album: differs(t, "album", album), year: yearOf(v.year),
+        ...(moved && { no: i + 1 }),
+        ...(art.value() !== undefined && { art: art.value() === t.orig.art ? null : art.value() }),
+      } }));
+      const from = a.name;
+      if (album !== from) history.replaceState(null, "", link("admin", "album", album));
+      await saveTracks(edits, album !== from ? { from, to: album } : undefined).catch((err) => {
+        history.replaceState(null, "", link("admin", "album", from));
+        throw err;
+      });
+    },
+    art.el,
+    field("アルバム名（ほかのアルバムと同じ名前にすると1つにまとまる）", "name", a.name, { required: true, maxLength: 300 }),
+    field("発売年（アーティストのページで新しい順に並ぶ）", "year", a.year, { type: "number", min: 1000, max: 9999 }),
+    h("div", null, h("b", null, "曲順と曲名"), list)),
+    a.tracks.some(edited) && undoButton("このアルバムの全曲の変更を元に戻しますか？曲名やアーティスト名の変更も戻ります。", async () => {
+      const to = a.tracks[0].orig.album;
+      if (to !== a.name) history.replaceState(null, "", link("admin", "album", to));
+      await saveTracks(undoAll(a.tracks), to !== a.name ? { from: a.name, to } : undefined);
+    }),
+  ];
+}
+
+async function editArtist(name) {
+  const a = cat.artists.get(name);
+  if (!a) return null;
+  const auto = await lookUp(name).catch(() => null) ?? {};
+  const now = { ...auto, ...a.edit };
+  const photo = pictureField("写真", a.image, a.photo, a.name, PHOTO);
+  const fields = ["bio", "since", "origin", "genres", "site"];
+  const save = async (edit) => {
+    await api("admin/artist", "PATCH", { name, edit });
+    await reload();
+    toast("保存しました");
+  };
+  return [
+    back("artists", "アーティスト"),
+    h("h1", null, a.name),
+    h("p.hint", null, auto.source ? ["紹介文は", h("a", { href: auto.source, target: "_blank", rel: "noopener" }, "Wikipedia"), "から自動で入ります。書き換えた項目だけが置き換わります。"]
+      : "Wikipediaに記事が見つからないか、いまは取得できません。ここで紹介を書けます。"),
+    form((v) => save({
+      // Only what was changed here. A textarea sends line breaks as CRLF.
+      ...Object.fromEntries(fields.map((f) => [f, v[f].replaceAll("\r\n", "\n").trim()])
+        .filter(([f, x]) => x !== (now[f] ?? "")).map(([f, x]) => [f, x === (auto[f] ?? "") ? null : x])),
+      ...(photo.value() !== undefined && { photo: photo.value() }),
+    }),
+    photo.el,
+    h("label", null, "紹介文", h("textarea", { name: "bio", rows: 9, maxLength: 5000, value: now.bio ?? "" })),
+    field("活動開始", "since", now.since, { maxLength: 100 }),
+    field("出身", "origin", now.origin, { maxLength: 100 }),
+    field("ジャンル", "genres", now.genres, { maxLength: 200 }),
+    field("公式サイト", "site", now.site, { type: "url", maxLength: 500, placeholder: "https://" })),
+    Object.keys(a.edit).length > 0 && undoButton("写真を含むすべての項目を、自動の内容に戻しますか？", () =>
+      save(Object.fromEntries([...fields, "photo"].map((f) => [f, null])))),
+  ];
+}
+
+// ---- Lists -------------------------------------------------------------
+
+const untidy = (t) => !t.art || t.album === "Unknown" || t.artists.length === 0 || t.artists.includes("Unknown") || /\.(mp3|m4a|flac|wav)$/i.test(t.title);
+
+const LISTS = {
+  tracks: { label: "曲", editor: "track", items: () => cat.tracks,
+    text: (t) => `${t.title} ${t.artist} ${t.album}`, id: (t) => t.key, art: (t) => t.art, name: (t) => t.title,
+    sub: (t) => `${t.artist}${t.album === "Unknown" ? "" : `、${t.album}`}`,
+    filters: { all: ["すべて", () => true], untidy: ["情報が足りない曲", untidy], edited: ["変更した曲", edited] } },
+  albums: { label: "アルバム", editor: "album", items: () => [...cat.albums.values()],
+    text: (a) => `${a.name} ${a.artist}`, id: (a) => a.name, art: (a) => a.art, name: (a) => a.name, sub: (a) => `${a.artist}、${a.tracks.length}曲`,
+    filters: { all: ["すべて", () => true], edited: ["変更したアルバム", (a) => a.tracks.some(edited)], noart: ["ジャケットなし", (a) => !a.art] } },
+  artists: { label: "アーティスト", editor: "artist", items: () => [...cat.artists.values()],
+    text: (a) => a.name, id: (a) => a.name, art: (a) => a.image, name: (a) => a.name, sub: (a) => `${a.tracks.length}曲`,
+    filters: { all: ["すべて", () => true], nophoto: ["写真なし", (a) => !a.image] } },
+};
+const kept = {}; // search text and filter of each list, for coming back from an editor
+
+export function admin(tab = "tracks", id) {
+  if (!store.admin) return [empty("管理者だけが使えるページです。")];
+  if (id !== undefined) return { track: editTrack, album: editAlbum, artist: editArtist }[tab]?.(id) ?? null;
+  const list = LISTS[tab];
+  if (!list) return null;
+  const state = (kept[tab] ??= { query: "", filter: "all" });
+  const results = h("div");
+  const fill = () => {
+    const found = match(list.items().filter(list.filters[state.filter][1]), list.text, state.query);
+    results.replaceChildren(h("p.hint", null, `${found.length}件`), h("ul.picks", null, found.map((x) =>
+      h("li", null, h("a", { href: link("admin", list.editor, list.id(x)) }, cover(list.art(x), list.name(x), tab === "artists" ? 400 : 112),
+        h("span.txt", null, h("span.name", null, list.name(x)), h("span.sub", null, list.sub(x))))))));
+  };
+  fill();
+  return [
+    h("h1", null, "管理"),
+    tabs(Object.entries(LISTS).map(([k, l]) => [l.label, `#/admin/${k}`]), `#/admin/${tab}`),
+    h("div.bar.form", null,
+      h("input", { type: "search", value: state.query, placeholder: `${list.label}を探す`, "aria-label": `${list.label}を探す`, oninput: (e) => { state.query = e.target.value; fill(); } }),
+      h("select", { "aria-label": "しぼり込み", onchange: (e) => { state.filter = e.target.value; fill(); } },
+        Object.entries(list.filters).map(([k, [label]]) => h("option", { value: k, selected: k === state.filter }, label)))),
+    results,
+  ];
+}

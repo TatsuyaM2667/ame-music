@@ -140,6 +140,34 @@ select { min-height: 40px; padding: 0 12px; border: 1px solid var(--edge); borde
 .chart li:first-child .rank { font-size: 64px; }
 .rank { font-size: 28px; font-weight: 900; line-height: 1; text-align: left; font-variant-numeric: tabular-nums; }
 .count { color: var(--dim); font-variant-numeric: tabular-nums; }
+.about { display: flex; flex-wrap: wrap; gap: 20px 48px; }
+.about > div { flex: 1 1 360px; max-width: 46em; }
+.bio { margin: 0 0 12px; line-height: 1.85; white-space: pre-line; display: -webkit-box; -webkit-box-orient: vertical; -webkit-line-clamp: 5; overflow: hidden; }
+.bio.open { display: block; }
+.about dl { flex: 0 1 300px; margin: 0; }
+.about dl div { display: grid; grid-template-columns: 6em 1fr; padding: 6px 0; }
+.about dt { color: var(--dim); }
+.about dd { margin: 0; overflow-wrap: anywhere; }
+.about a { text-decoration: underline; text-underline-offset: 3px; }
+.phone-only { display: none; }
+
+/* ---- Admin ---- */
+.form { display: grid; gap: 20px; max-width: 720px; margin-bottom: 24px; }
+.bar.form { display: flex; max-width: none; }
+.bar.form input { flex: 1 1 240px; width: auto; }
+.form label { display: grid; gap: 6px; font-weight: 700; }
+.form :is(input, textarea) { width: 100%; min-height: 44px; padding: 0 12px; border: 1px solid var(--edge); border-radius: 2px; background: var(--deep); font: inherit; font-weight: 500; color: inherit; }
+.form textarea { padding: 10px 12px; line-height: 1.7; resize: vertical; }
+.picture { display: flex; align-items: center; gap: 20px; }
+.picture b { display: block; margin-bottom: 10px; }
+.preview { width: 132px; flex: none; }
+.order { list-style: none; margin: 8px 0 0; padding: 0; counter-reset: no; }
+.order li { display: grid; grid-template-columns: 1.6em 2em minmax(0, 1fr) 40px 40px; align-items: center; gap: 4px; padding: 3px 0; counter-increment: no; background: var(--base); }
+.order li::before { content: counter(no); font-weight: 700; font-variant-numeric: tabular-nums; }
+.grip { cursor: grab; color: var(--dim); font-size: 20px; text-align: center; }
+.picks { list-style: none; margin: 0; padding: 0; display: grid; grid-template-columns: repeat(auto-fill, minmax(300px, 1fr)); gap: 2px 20px; }
+.picks a { display: flex; align-items: center; gap: 12px; padding: 6px; content-visibility: auto; contain-intrinsic-size: auto 56px; }
+.picks a:hover { background: var(--raised); text-decoration: none; }
 .setting { display: flex; gap: 14px; align-items: flex-start; cursor: pointer; }
 .setting input { width: 20px; height: 20px; margin: 2px 0 0; accent-color: var(--obi); }
 .setting + .btn { margin-top: 18px; }
@@ -184,6 +212,9 @@ input[type="range"]::-moz-range-thumb { width: 4px; height: 15px; border: 0; bor
 
 /* ---- Now playing: fills the area above the player bar, so the controls stay usable ---- */
 #big-mv { margin-top: 16px; }
+.np-view #viz { position: absolute; inset: 0; width: 100%; height: 100%; color: var(--obi); opacity: .55; pointer-events: none; }
+.np-view #viz-btn { position: absolute; top: 14px; right: 16px; z-index: 1; min-height: 38px; }
+#viz-btn[aria-pressed="true"] { border-color: var(--obi); color: var(--obi); }
 .np-view { grid-area: 1 / 2; z-index: 2; position: relative; overflow: hidden; min-height: 0; margin: 0; view-transition-name: sheet;
   display: flex; align-items: center; justify-content: center; gap: 5vw; padding: 24px; background: var(--base); }
 .np-view > * { position: relative; }
@@ -246,6 +277,19 @@ input[type="range"]::-moz-range-thumb { width: 4px; height: 15px; border: 0; bor
 .menu button:hover, .menu button:focus-visible { background: var(--obi); outline: 0; }
 .menu hr { margin: 6px 0; border: 0; border-top: 1px solid rgb(0 0 0 / .18); }
 dialog { width: min(420px, 92vw); padding: 24px; }
+dialog.big { width: min(860px, 94vw); height: min(720px, 90dvh); }
+.picker { display: flex; flex-direction: column; gap: 12px; height: 100%; }
+.picker > *, dialog .picker .actions { margin: 0; flex: none; }
+.picker .hint { color: inherit; }
+.picker .hint:empty { display: none; }
+.picker [aria-pressed="true"] { background: #161616; color: #fff; }
+.picker [type="file"] { position: absolute; width: 1px; height: 1px; opacity: 0; }
+.picker .btn:focus-within { outline: 2px solid #161616; outline-offset: 2px; }
+.pictures { flex: 1 1 0 !important; min-height: 0; overflow-y: auto; display: grid; grid-template-columns: repeat(auto-fill, minmax(104px, 1fr)); align-content: start; gap: 10px; }
+.pictures button { min-width: 0; text-align: left; content-visibility: auto; contain-intrinsic-size: 104px 128px; }
+.pictures img { display: block; width: 100%; aspect-ratio: 1; object-fit: cover; background: rgb(0 0 0 / .1); }
+.pictures small { display: block; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.pictures button:hover img { outline: 3px solid var(--obi); outline-offset: -3px; }
 dialog::backdrop { background: rgb(0 0 0 / .55); }
 dialog .actions { justify-content: flex-end; margin-top: 20px; }
 dialog .btn { border-color: rgb(0 0 0 / .3); }
@@ -282,6 +326,8 @@ dialog input { width: 100%; height: 44px; margin-top: 16px; padding: 0 12px; bor
   .app .obi { grid-area: 3 / 1; display: block; padding: 0 0 env(safe-area-inset-bottom, 0px); }
   .app .obi > b, #me, #volume, #lyrics-btn { display: none; }
   .obi nav { flex-direction: row; }
+  .obi nav a[href="#/admin"] { display: none; } /* six labels fill the bar; the account page has a link */
+  .phone-only { display: block; }
   .obi nav a { flex: 1 1 auto; width: auto; padding: 13px 4px; writing-mode: horizontal-tb; font-size: 13px; letter-spacing: 0 !important; }
   #view { padding: calc(18px + env(safe-area-inset-top, 0px)) var(--pad) 32px; }
   .shelf { grid-auto-columns: 136px; gap: 12px; }

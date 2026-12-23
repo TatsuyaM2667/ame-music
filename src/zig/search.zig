@@ -1,6 +1,8 @@
 // Track search and shuffle, compiled to wasm32-freestanding.
 // JS writes strings into `buf` at the offsets it chooses, then calls the exports.
 
+const std = @import("std");
+
 // shortcut: order holds at most 16384 tracks, raise the array when the library grows
 var buf: [1 << 16]u8 = undefined;
 var order: [16384]u32 = undefined;
@@ -20,6 +22,27 @@ fn slice(off: u32, len: u32) ?[]const u8 {
 
 fn lower(c: u8) u8 {
     return if (c >= 'A' and c <= 'Z') c + 32 else c;
+}
+
+/// Splits the spectrum in buf[0..len] into n bands spaced the way we hear, 40 Hz to 14 kHz.
+/// Writes the loudest value of each band at `out`. Narrow low bands share a bin.
+export fn bands(len: u32, rate: f32, n: u32, out: u32) void {
+    if (len == 0 or n == 0 or @as(u64, len) > out or @as(u64, out) + n > buf.len) return;
+    const bins_per_hz = @as(f32, @floatFromInt(len)) * 2 / rate;
+    var from: u32 = edge(0, n, bins_per_hz, len - 1);
+    for (0..n) |i| {
+        const next = edge(@intCast(i + 1), n, bins_per_hz, len - 1);
+        var loudest: u8 = 0;
+        for (buf[from .. @max(next, from + 1)]) |v| loudest = @max(loudest, v);
+        buf[out + i] = loudest;
+        from = next;
+    }
+}
+
+fn edge(i: u32, n: u32, bins_per_hz: f32, last: u32) u32 {
+    const part = @as(f32, @floatFromInt(i)) / @as(f32, @floatFromInt(n));
+    const hz = 40 * std.math.pow(f32, 14000.0 / 40.0, part);
+    return @min(last, @as(u32, @intFromFloat(hz * bins_per_hz)));
 }
 
 pub fn contains(hay: []const u8, needle: []const u8) bool {
@@ -114,4 +137,14 @@ test "dominant_hue finds the main colour and rejects grey" {
     try t.expect(hue > 210 and hue < 250);
     for (0..4) |i| buf[i * 4 ..][0..4].* = .{ 90, 92, 91, 255 };
     try t.expectEqual(@as(i32, -1), dominant_hue(16));
+}
+
+test "bands: a tone lights only its own band" {
+    @memset(buf[0..2048], 0);
+    buf[43] = 200; // 1 kHz at 48 kHz with 1024 bins
+    bands(1024, 48000, 32, 1024);
+    var lit: u32 = 0;
+    for (buf[1024..][0..32]) |v| lit += @intFromBool(v == 200);
+    try std.testing.expectEqual(1, lit);
+    bands(1024, 48000, 32, buf.len); // no room: ignored
 }

@@ -3,6 +3,7 @@ import { $, artUrl, cover } from "./dom.js";
 import { activeTime, parseLrc } from "./lyrics.js";
 import { watch } from "./mv.js";
 import { audio, objectUrl, player } from "./player.js";
+import { runVisualizer } from "./visualizer.js";
 import { dominantHue } from "./wasm.js";
 
 const calm = matchMedia("(prefers-reduced-motion: reduce)");
@@ -189,6 +190,7 @@ export function toggleNowPlaying() {
     view.classList.remove("dragging");
     if (!view.hidden && lyrics.length) scrollLyrics(); // could not scroll while hidden
     $("now-playing").setAttribute("aria-expanded", String(!view.hidden));
+    runVisualizer();
   };
   if (document.startViewTransition && !calm.matches) {
     document.startViewTransition(toggle).ready.catch(() => {}); // rejects when a second click skips it

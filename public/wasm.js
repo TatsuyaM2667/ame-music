@@ -42,6 +42,13 @@ export function dominantHue(img) {
   return zig.dominant_hue(data.length);
 }
 
+/** Loudness (0-255) of n bands from an AnalyserNode's frequency data. */
+export function bandLevels(spectrum, rate, n) {
+  buffer().set(spectrum);
+  zig.bands(spectrum.length, rate, n, HAY);
+  return buffer().slice(HAY, HAY + n);
+}
+
 export const REPEAT = { off: 0, all: 1, one: 2 };
 export const nextIndex = (pos, count, mode) => odin.next_index(pos, count, mode);
 export const prevIndex = (pos, count) => odin.prev_index(pos, count);

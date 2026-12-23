@@ -6,6 +6,12 @@ import * as guard from "../functions/api/_middleware.js";
 import * as media from "../functions/api/[[path]].js";
 import * as auth from "../functions/api/auth/[action].js";
 import * as github from "../functions/api/auth/github.js";
+import * as adminGuard from "../functions/api/admin/_middleware.js";
+import * as adminArtist from "../functions/api/admin/artist.js";
+import * as adminImages from "../functions/api/admin/images.js";
+import * as adminTracks from "../functions/api/admin/tracks.js";
+import * as edits from "../functions/api/edits.js";
+import * as art from "../functions/art/u/[file].js";
 import * as likes from "../functions/api/likes.js";
 import * as me from "../functions/api/me.js";
 import * as playlists from "../functions/api/playlists/[[id]].js";
@@ -15,14 +21,14 @@ import * as ranking from "../functions/api/ranking.js";
 // Minimal D1 stand-in over SQLite, so the real SQL and schema are exercised.
 function d1() {
   const db = new DatabaseSync(":memory:");
-  for (const file of ["0001_init", "0002_github"]) db.exec(readFileSync(new URL(`../migrations/${file}.sql`, import.meta.url), "utf8"));
+  for (const file of ["0001_init", "0002_github", "0003_admin"]) db.exec(readFileSync(new URL(`../migrations/${file}.sql`, import.meta.url), "utf8"));
   const prepare = (sql, args = []) => ({
     bind: (...a) => prepare(sql, a),
     first: async () => db.prepare(sql).get(...args) ?? null,
     all: async () => ({ results: db.prepare(sql).all(...args) }),
     run: async () => ({ meta: { changes: Number(db.prepare(sql).run(...args).changes) } }),
   });
-  return { prepare, batch: (list) => Promise.all(list.map((s) => s.all())) };
+  return { raw: db, prepare, batch: (list) => Promise.all(list.map((s) => s.all())) };
 }
 
 let env;
@@ -35,11 +41,13 @@ async function call(method, path, { body, cookie, origin = "https://x" } = {}) {
   const [, , head, tail] = url.pathname.split("/");
   const [mod, params] = {
     auth: tail === "github" ? [github, {}] : [auth, { action: tail }], me: [me, {}], likes: [likes, {}], plays: [plays, {}], ranking: [ranking, {}],
+    edits: [edits, {}], admin: [{ artist: adminArtist, images: adminImages, tracks: adminTracks }[tail], {}],
     playlists: [playlists, { id: tail && [tail] }],
   }[head] ?? [media, {}];
-  const request = new Request(url, { method, body: body && JSON.stringify(body), headers: { origin, ...(cookie && { cookie }) } });
+  const request = new Request(url, { method, body: body instanceof FormData ? body : body && JSON.stringify(body), headers: { origin, ...(cookie && { cookie }) } });
   const data = {};
-  const next = () => mod[`onRequest${method[0]}${method.slice(1).toLowerCase()}`]({ request, env, params, data });
+  const handle = () => mod[`onRequest${method[0]}${method.slice(1).toLowerCase()}`]({ request, env, params, data });
+  const next = head === "admin" ? () => adminGuard.onRequest({ data, next: handle }) : handle;
   const res = await guard.onRequest({ request, env, data, next });
   const type = res.headers.get("content-type") ?? "";
   return { status: res.status, data: type.includes("json") ? await res.json() : null, cookie: res.headers.getSetCookie().at(-1)?.split(";")[0], location: res.headers.get("location") };
@@ -146,4 +154,56 @@ test("GitHub: the first visit needs the invite code, later ones do not, and an a
   who = { id: 9, login: "x" };
   assert.equal((await visit("", other)).location, "/?github=linked");
   assert.equal(await name((await visit("")).cookie), "other");
+});
+
+test("admin: only administrators edit; edits merge, undo, and rename liked albums", async () => {
+  const [a, b] = [await join("aa"), await join("bb")];
+  const save = (cookie, edits, renamed) => call("PATCH", "/api/admin/tracks", { cookie, body: { edits, renamed } });
+  assert.equal((await save(a, [{ key: "x", patch: { title: "T" } }])).status, 403);
+  assert.equal((await call("PATCH", "/api/admin/tracks", { body: { edits: [] } })).status, 401);
+  env.DB.raw.exec("UPDATE users SET admin = 1 WHERE name = 'aa'");
+  const seen = async () => (await call("GET", "/api/edits", { cookie: b })).data;
+
+  assert.equal((await save(a, [{ key: "x", patch: { title: "T", no: 2 } }, { key: "y", patch: { album: "New" } }])).status, 200);
+  await save(a, [{ key: "x", patch: { no: null, year: 2020 } }, { key: "y", patch: { album: null } }]);
+  assert.deepEqual((await seen()).tracks, { x: { title: "T", year: 2020 } });
+  for (const patch of [{ title: " " }, { no: 1.5 }, { art: "../x" }, { other: 1 }, { year: "2020" }]) {
+    assert.equal((await save(a, [{ key: "x", patch }])).status, 400, JSON.stringify(patch));
+  }
+  await call("POST", "/api/likes", { cookie: b, body: { kind: "album", id: "Old", on: true } });
+  await save(a, [{ key: "x", patch: { album: "New" } }], { from: "Old", to: "New" });
+  assert.deepEqual((await call("GET", "/api/me", { cookie: b })).data.likes, [{ kind: "album", id: "New" }]);
+});
+
+test("artist profiles: edits merge, go back to automatic, and links must be web links", async () => {
+  const cookie = await join("aa");
+  env.DB.raw.exec("UPDATE users SET admin = 1");
+  const edit = async (e) => (await call("PATCH", "/api/admin/artist", { cookie, body: { name: "Eve", edit: e } })).status;
+  const seen = async () => (await call("GET", "/api/edits", { cookie })).data.artists;
+  assert.equal(await edit({ bio: "mine", photo: "u/0123456789abcdef" }), 200);
+  assert.equal(await edit({ site: "javascript:alert(1)" }), 400);
+  assert.equal(await edit({ site: "https://example.com/", bio: null }), 200);
+  assert.deepEqual(await seen(), { Eve: { photo: "u/0123456789abcdef", site: "https://example.com/" } });
+});
+
+test("pictures: listed from the bucket, only JPEGs are stored, and they are served without a session", async () => {
+  const cookie = await join("aa");
+  env.DB.raw.exec("UPDATE users SET admin = 1");
+  const files = new Map([["a.mp3", 1], ["b.JPG", 1], ["ame-music/art/x-512.jpg", 1]]);
+  env.MUSIC = {
+    list: async ({ cursor }) => (cursor ? { objects: [{ key: "c.webp" }], truncated: false } : { objects: [...files.keys()].map((key) => ({ key })), truncated: true, cursor: "2" }),
+    put: async (key, bytes) => files.set(key, bytes),
+    get: async (key) => (files.has(key) ? { body: files.get(key) } : null),
+  };
+  assert.deepEqual((await call("GET", "/api/admin/images", { cookie })).data, ["b.JPG", "c.webp"]);
+  const send = (bytes) => {
+    const body = new FormData();
+    body.set("512", new Blob([new Uint8Array(bytes)]));
+    return call("POST", "/api/admin/images", { cookie, body });
+  };
+  assert.equal((await send([60, 115, 118, 103])).status, 400);
+  const { id } = (await send([0xff, 0xd8, 1])).data;
+  assert.match(id, /^u\/[0-9a-f]{16}$/);
+  assert.equal((await art.onRequestGet({ env, params: { file: `${id.slice(2)}-512.jpg` } })).status, 200);
+  assert.equal((await art.onRequestGet({ env, params: { file: "../library.json" } })).status, 404);
 });

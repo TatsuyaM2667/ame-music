@@ -16,6 +16,9 @@ export async function body(request) {
 
 export const isKey = (key) => typeof key === "string" && key.length > 0 && key.length <= 1024;
 
+/** Id of a picture: a file in public/art, or "u/..." for one added on the admin page. */
+export const isArt = (v) => typeof v === "string" && /^(u\/)?[0-9a-f]{16}$/.test(v);
+
 export async function createSession(env, userId) {
   const token = randomHex(32);
   const now = Date.now();
@@ -62,6 +65,6 @@ export async function sessionUser(request, env) {
   const token = sessionToken(request);
   if (!token) return null;
   return env.DB.prepare(
-    "SELECT u.id, u.name, u.share, u.github_id FROM sessions s JOIN users u ON u.id = s.user_id WHERE s.token_hash = ? AND s.expires > ?",
+    "SELECT u.id, u.name, u.share, u.github_id, u.admin FROM sessions s JOIN users u ON u.id = s.user_id WHERE s.token_hash = ? AND s.expires > ?",
   ).bind(await sha256(token), Date.now()).first();
 }

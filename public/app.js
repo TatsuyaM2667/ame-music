@@ -1,17 +1,18 @@
 // Entry point: session, routing, sidebar and the player bar.
-import { buildCatalog } from "./catalog.js";
+import { admin } from "./admin.js";
 import { $, cover, h, icon, toast } from "./dom.js";
 import { closeNowPlaying } from "./nowplaying.js";
 import { closeMv } from "./mv.js";
 import { audio, player, setVolume } from "./player.js";
 import { api, attempt, goToGithub, signIn, store } from "./store.js";
-import { markPlaying, useCatalog, views } from "./views.js";
+import { loadCatalog, markPlaying, views } from "./views.js";
 import { REPEAT, fmtTime } from "./wasm.js";
 
 // ---- Routing -----------------------------------------------------------
 
 const scrolls = new Map(); // where each page was left, for the back button
 let shown = null;
+const pages = { ...views, admin };
 let ready = false;
 
 const parts = () => location.hash.replace(/^#\/?/, "").split("/").filter(Boolean).map(decodeURIComponent);
@@ -25,7 +26,7 @@ async function render() {
   shown = hash;
   let content;
   try {
-    content = Object.hasOwn(views, name) ? await views[name](...args) : null;
+    content = Object.hasOwn(pages, name) ? await pages[name](...args) : null;
   } catch (err) {
     content = [h("div.empty", null, h("p", null, err.message), h("button.btn.main", { onclick: render }, "もう一度読み込む"))];
   }
@@ -43,7 +44,7 @@ const NAV = [["home", "ホーム"], ["search", "検索"], ["library", "ライブ
 function renderNav() {
   const [current = "home"] = parts();
   const item = (name, label) => h("a", { href: `#/${name}`, "aria-current": name === current ? "page" : null, onclick: closeSheets }, h("span", null, label));
-  $("nav").replaceChildren(...NAV.map((n) => item(...n)));
+  $("nav").replaceChildren(...NAV.map((n) => item(...n)), ...(store.admin ? [item("admin", "管理")] : []));
   $("me").textContent = store.name;
 }
 
@@ -132,6 +133,7 @@ addEventListener("keydown", (e) => {
     n: () => player.next(),
     p: () => player.previous(),
     l: () => $("lyrics-btn").click(),
+    v: () => $("np-view").hidden || $("viz-btn").click(),
     ArrowRight: () => (player.media.currentTime += 5),
     ArrowLeft: () => (player.media.currentTime -= 5),
     Escape: () => ($("mv-view").hidden ? closeNowPlaying() : closeMv()),
@@ -153,8 +155,7 @@ function showLogin() {
 }
 
 async function enter() {
-  const [library] = await Promise.all([api("library"), store.load()]);
-  useCatalog(buildCatalog(library));
+  await Promise.all([loadCatalog(), store.load()]);
   ready = true;
   document.body.classList.remove("signed-out");
   render();

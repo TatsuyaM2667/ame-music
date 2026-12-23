@@ -6,31 +6,36 @@ export function splitArtists(text) {
 
 const group = (map, key, make) => map.get(key) ?? map.set(key, make()).get(key);
 
-/** Indexes the library by track key, album name and artist name. */
-export function buildCatalog({ tracks, artists: images = {} }) {
+/** Indexes the library by track key, album name and artist name, with the administrators' edits laid over it. */
+export function buildCatalog({ tracks, artists: images = {} }, edits = { tracks: {}, artists: {} }) {
   const byKey = new Map();
   const albums = new Map();
   const artists = new Map();
   for (const t of tracks) {
+    // The same objects are updated on every build, so the play queue shows edits too.
+    t.orig ??= { title: t.title, artist: t.artist, album: t.album, art: t.art, no: undefined, year: undefined };
+    Object.assign(t, t.orig, edits.tracks[t.key]);
     byKey.set(t.key, t);
     t.artists = splitArtists(t.artist);
     // Files without an album tag say "Unknown"; that is not an album.
     const album = t.album && t.album !== "Unknown"
-      ? group(albums, t.album, () => ({ name: t.album, tracks: [], art: null, added: 0 }))
+      ? group(albums, t.album, () => ({ name: t.album, tracks: [], art: null, added: 0, year: undefined }))
       : null;
     if (album) {
       album.tracks.push(t);
       album.art ??= t.art;
+      album.year ??= t.year;
       album.added = Math.max(album.added, t.added ?? 0);
     }
     for (const name of t.artists) {
-      const artist = group(artists, name, () => ({ name, image: images[name] ?? null, art: null, tracks: [], albums: new Set() }));
+      const artist = group(artists, name, () => ({ name, photo: images[name] ?? null, edit: edits.artists[name] ?? {}, image: edits.artists[name]?.photo ?? images[name] ?? null, art: null, tracks: [], albums: new Set() }));
       artist.tracks.push(t);
       artist.art ??= t.art;
       if (album) artist.albums.add(album);
     }
   }
   for (const album of albums.values()) {
+    album.tracks.sort((a, b) => (a.no ?? Infinity) - (b.no ?? Infinity) || 0); // Infinity - Infinity is NaN
     const names = new Set(album.tracks.map((t) => t.artist));
     // An artist on every track owns the album even when some tracks add guests.
     const owner = album.tracks[0].artists.find((a) => album.tracks.every((t) => t.artists.includes(a)));

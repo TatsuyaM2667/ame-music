@@ -12,6 +12,7 @@ export async function onRequestGet({ env, data: { user } }) {
   return json({
     name: user.name,
     share: Boolean(user.share),
+    admin: Boolean(user.admin),
     github: hasGithub(env) ? user.github_id !== null : null, // null: not offered on this site
     likes: likes.results,
     playlists: playlists.results.map((p) => ({ ...p, tracks: JSON.parse(p.tracks), shared: Boolean(p.shared), mine: Boolean(p.mine) })),

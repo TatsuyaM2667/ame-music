@@ -6,7 +6,7 @@ export async function api(path, method = "GET", data) {
   try {
     res = await fetch(`/api/${path}`, {
       method,
-      ...(data && { body: JSON.stringify(data), headers: { "content-type": "application/json" } }),
+      ...(data instanceof FormData ? { body: data } : data && { body: JSON.stringify(data), headers: { "content-type": "application/json" } }),
     });
   } catch {
     throw new Error("サーバーに接続できません。通信状況を確認してください");
@@ -43,6 +43,7 @@ class Store extends EventTarget {
   name = "";
   share = true;
   github = false;
+  admin = false;
   likes = new Set(); // "kind:id"
   playlists = [];
 

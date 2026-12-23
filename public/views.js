@@ -1,19 +1,27 @@
 import { $, cover, h, icon, toast } from "./dom.js";
-import { tally } from "./catalog.js";
+import { buildCatalog, tally } from "./catalog.js";
+import { lookUp } from "./wiki.js";
 import { watch } from "./mv.js";
 import { player } from "./player.js";
 import { api, attempt, goToGithub, store } from "./store.js";
 import { fmtTime, search as match } from "./wasm.js";
 
-let cat;
-export const useCatalog = (catalog) => (cat = catalog);
+export let cat;
+let files; // library.json
+
+/** Reads the library once and the administrators' edits every time. */
+export async function loadCatalog() {
+  const [lib, edits] = await Promise.all([files ?? api("library"), api("edits")]);
+  files = lib;
+  cat = buildCatalog(lib, edits);
+}
 
 export const link = (...parts) => `#/${parts.map(encodeURIComponent).join("/")}`;
 const byKeys = (keys) => keys.map((k) => cat.byKey.get(k)).filter(Boolean); // files may have been removed since
 
 // ---- Shared pieces -----------------------------------------------------
 
-function button(label, name, onclick, props) {
+export function button(label, name, onclick, props) {
   return h("button.btn", { onclick, ...props }, name && icon(name), label);
 }
 
@@ -71,8 +79,8 @@ const shelf = (cards) => h("div.shelf", null, cards);
 const grid = (cards, kind = "") => h("div.grid", { className: `grid ${kind}` }, cards);
 const section = (title, content, href) => h("section", null,
   h("div.head", null, h("h2", null, title), href && h("a", { href }, "すべて見る")), content);
-const empty = (text, ...actions) => h("div.empty", null, h("p", null, text), actions);
-const tabs = (items, current) => h("nav.tabs", null, items.map(([label, href]) =>
+export const empty = (text, ...actions) => h("div.empty", null, h("p", null, text), actions);
+export const tabs = (items, current) => h("nav.tabs", null, items.map(([label, href]) =>
   h("a", { href, "aria-current": href === current ? "page" : null }, label)));
 
 function totalTime(tracks) {
@@ -95,11 +103,12 @@ function openMenu(anchor, track, extra = []) {
   const menu = $("menu");
   const item = (label, run) => h("button", { onclick: () => { menu.hidePopover(); run(); } }, label);
   const mine = store.playlists.filter((p) => p.mine);
-  menu.replaceChildren(
+  menu.replaceChildren(...[
     item("次に再生", () => { player.enqueue([track], true); toast("次に再生します"); }),
     item(store.liked("track", track.key) ? "お気に入りから外す" : "お気に入りに追加", () => attempt(() => store.toggleLike("track", track.key))),
     item("再生待ちの最後に追加", () => { player.enqueue([track], false); toast("再生待ちに追加しました"); }),
     ...extra.map(([label, run]) => item(label, run)),
+    store.admin && item("曲の情報を編集", () => (location.hash = link("admin", "track", track.key))),
     h("hr"),
     ...mine.map((p) => item(`「${p.name}」に追加`, () => attempt(async () => {
       if (p.tracks.includes(track.key)) return toast(`「${p.name}」にはもう入っています`);
@@ -107,7 +116,7 @@ function openMenu(anchor, track, extra = []) {
       toast(`「${p.name}」に追加しました`);
     }))),
     item("新しいプレイリストに追加", () => newPlaylist([track.key])),
-  );
+  ].filter(Boolean));
   menu.showPopover();
   const at = anchor.getBoundingClientRect();
   const { offsetWidth: w, offsetHeight: ht } = menu;
@@ -116,7 +125,7 @@ function openMenu(anchor, track, extra = []) {
 }
 
 /** Asks for one line of text, or just for confirmation without `value`. Resolves to null when cancelled. */
-function ask(title, action, value) {
+export function ask(title, action, value) {
   const input = value !== undefined && h("input", { value, maxLength: 80, required: true, "aria-label": title });
   const dialog = $("dialog");
   dialog.returnValue = "";
@@ -250,11 +259,36 @@ function album(name) {
   if (!a) return null;
   const more = [...new Set(a.tracks[0].artists.flatMap((n) => [...cat.artists.get(n).albums]))].filter((x) => x !== a);
   return [
-    pageHead({ art: a.art, size: 512, title: a.name, tracks: a.tracks, actions: [likeButton("album", a.name)],
-      sub: [cat.artists.has(a.artist) ? h("a", { href: link("artist", a.artist) }, a.artist) : a.artist, h("br"), `${a.tracks.length}曲、${totalTime(a.tracks)}`] }),
+    pageHead({ art: a.art, size: 512, title: a.name, tracks: a.tracks, actions: [likeButton("album", a.name), editLink("album", a.name)],
+      sub: [cat.artists.has(a.artist) ? h("a", { href: link("artist", a.artist) }, a.artist) : a.artist, h("br"), `${a.year ? `${a.year}年、` : ""}${a.tracks.length}曲、${totalTime(a.tracks)}`] }),
     trackList(a.tracks, { lead: "number", note: () => "" }),
     more.length > 0 && section("同じアーティストのアルバム", shelf(more.map(albumCard))),
   ];
+}
+
+const editLink = (kind, id) => store.admin && h("a.btn", { href: link("admin", kind, id) }, "編集");
+
+/** Profile section: Wikipedia's text with the administrators' changes on top. Fills in once Wikipedia answers. */
+function about({ name, edit }) {
+  const el = h("section", { hidden: true });
+  lookUp(name).catch(() => null).then((found) => { // the page is complete without Wikipedia
+    const { bio, since, origin, genres, site, source } = { ...found, ...edit };
+    const facts = [["活動開始", since], ["出身", origin], ["ジャンル", genres],
+      ["公式サイト", site && h("a", { href: site, target: "_blank", rel: "noopener" }, new URL(site).hostname.replace(/^www\./, ""))]].filter(([, v]) => v);
+    if (!bio && !facts.length) return;
+    const text = bio && h("p.bio", null, bio);
+    const more = button("続きを読む", null, () => {
+      text.classList.add("open");
+      more.remove();
+    });
+    el.append(h("div.head", null, h("h2", null, "アーティスト紹介")), h("div.about", null,
+      text && h("div", null, text, more,
+        edit.bio === undefined && h("p.hint", null, "出典: ", h("a", { href: source, target: "_blank", rel: "noopener" }, "Wikipedia"), "（CC BY-SA 4.0）")),
+      facts.length > 0 && h("dl", null, facts.map(([k, v]) => h("div", null, h("dt", null, k), h("dd", null, v))))));
+    el.hidden = false;
+    if (text && text.scrollHeight <= text.clientHeight + 2) more.remove();
+  });
+  return el;
 }
 
 async function artist(name) {
@@ -265,9 +299,10 @@ async function artist(name) {
   const top = a.tracks.filter((t) => plays.has(t.key)).sort((x, y) => plays.get(y.key) - plays.get(x.key)).slice(0, 5);
   return [
     pageHead({ art: a.image ?? a.art, size: a.image ? 400 : 512, title: a.name, tracks: a.tracks,
-      actions: [likeButton("artist", a.name)], sub: `${a.tracks.length}曲、アルバム${a.albums.size}枚` }),
+      actions: [likeButton("artist", a.name), editLink("artist", a.name)], sub: `${a.tracks.length}曲、アルバム${a.albums.size}枚` }),
     top.length > 0 && section("よく聴かれている曲", trackList(top, { note: (t) => `${plays.get(t.key)}回` })),
-    a.albums.size > 0 && section("アルバム", shelf([...a.albums].sort((x, y) => y.added - x.added).map(albumCard))),
+    a.albums.size > 0 && section("アルバム", shelf([...a.albums].sort((x, y) => (y.year ?? 0) - (x.year ?? 0) || y.added - x.added).map(albumCard))),
+    about(a),
     section("すべての曲", trackList(a.tracks)),
   ];
 }
@@ -408,6 +443,7 @@ async function account() {
       h("span", null, h("b", null, "再生履歴をみんなに共有する"), h("small", null, "オフにすると、過去の分も含めて「みんな」の履歴とランキングに出なくなります。"))),
       store.github === null ? "" : store.github ? h("p.hint", null, "GitHubと連携済みです。GitHubでもログインできます。")
         : button("GitHubと連携する", "github", () => attempt(goToGithub)))),
+    store.admin && h("p.phone-only", null, h("a.btn", { href: "#/admin" }, "管理画面を開く")),
     button("ログアウト", null, () => attempt(async () => { await api("auth/logout", "POST"); store.dispatchEvent(new Event("signed-out")); })),
   ];
 }
