@@ -1,7 +1,4 @@
-import { blocked, body, cookie, createSession, fail, hasGithub, isInvite, json, keyOf, randomHex, recordFail, sessionToken, sha256 } from "../../../server/lib.js";
-
-// The browser sends PBKDF2(password), see public/api.js: stretching here would exceed the Workers CPU limit.
-const hashOf = (salt, secret) => sha256(`${salt}:${secret}`);
+import { blocked, body, cookie, createSession, fail, hasGithub, hashOf, isInvite, json, keyOf, randomHex, recordFail, sessionToken, sha256 } from "../../../server/lib.js";
 
 /** Tells the login screen whether to offer GitHub. */
 export function onRequestGet({ env, params }) {

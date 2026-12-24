@@ -43,7 +43,7 @@ https://ame-music.pages.dev/ （ログインが必要。アカウントの作成
 | `functions/api/` | API（Pages Functions） |
 | `server/lib.js` | セッションや招待コードなど、API の共通処理 |
 | `migrations/` | D1 のテーブル定義 |
-| `scripts/` | 曲の一覧と画像を作る Python スクリプト |
+| `scripts/` | 曲の一覧と画像を作る Python スクリプトと、パスワードの再設定 |
 
 曲、歌詞、動画、曲の一覧（`library.json`）は R2 に、アカウントや履歴は D1 に置きます。`/api/auth/` 以外の API はログインしていないと使えません。
 
@@ -105,6 +105,14 @@ npx wrangler d1 execute ame-music --remote --command "UPDATE users SET admin = 1
 ```
 
 変更は D1 に差分として保存し、`library.json` と音楽ファイルは書き換えません。`library.json` を作り直しても変更は残り、いつでも元に戻せます。画像は、アプリ内のジャケット、R2 にある画像、手元のファイルから選べます。選んだ画像は縮小して R2 の `ame-music/art/` に置きます。
+
+### パスワードを忘れたとき
+
+お気に入りや履歴を残したまま、新しいパスワードを付け直します。入力は画面に出ません。
+
+```sh
+node scripts/reset_password.mjs 名前
+```
 
 ### GitHub ログイン（任意）
 

@@ -8,6 +8,9 @@ const hex = (bytes) => Array.from(new Uint8Array(bytes), (b) => b.toString(16).p
 export const randomHex = (n) => hex(crypto.getRandomValues(new Uint8Array(n)));
 export const sha256 = async (text) => hex(await crypto.subtle.digest("SHA-256", new TextEncoder().encode(text)));
 
+// The browser sends PBKDF2(password), see public/store.js: stretching here would exceed the Workers CPU limit.
+export const hashOf = (salt, secret) => sha256(`${salt}:${secret}`);
+
 /** Request body as an object; {} when it is missing or not a JSON object, so validation rejects it. */
 export async function body(request) {
   const data = await request.json().catch(() => null);

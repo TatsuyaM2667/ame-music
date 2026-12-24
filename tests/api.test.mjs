@@ -17,6 +17,8 @@ import * as me from "../functions/api/me.js";
 import * as playlists from "../functions/api/playlists/[[id]].js";
 import * as plays from "../functions/api/plays.js";
 import * as ranking from "../functions/api/ranking.js";
+import { stretch } from "../public/store.js";
+import { resetSql } from "../scripts/reset_password.mjs";
 
 // Minimal D1 stand-in over SQLite, so the real SQL and schema are exercised.
 function d1() {
@@ -84,6 +86,18 @@ test("repeated failures are blocked; other sites cannot post", async () => {
   for (let i = 0; i < 20; i++) await call("POST", "/api/auth/login", { body: { name: "ame", secret: secret("b") } });
   assert.equal((await call("POST", "/api/auth/login", { body: { name: "ame", secret: secret("a") } })).status, 429);
   assert.equal((await call("POST", "/api/auth/logout", { origin: "https://evil" })).status, 403);
+});
+
+test("a reset password replaces the old one for that account only", async () => {
+  await join("Ame");
+  await join("other");
+  env.DB.raw.exec(await resetSql("ame", "new password"));
+  const login = async (name, value) => (await call("POST", "/api/auth/login", { body: { name, secret: value } })).status;
+  assert.equal(await login("Ame", secret("a")), 401);
+  assert.equal(await login("Ame", await stretch("Ame", "new password")), 200);
+  assert.equal(await login("other", secret("a")), 200);
+  await assert.rejects(resetSql("a' OR 1=1", "new password"));
+  await assert.rejects(resetSql("ame", "short"));
 });
 
 test("history and ranking include only members who share", async () => {

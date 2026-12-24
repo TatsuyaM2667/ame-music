@@ -21,7 +21,7 @@ export async function api(path, method = "GET", data) {
 export const attempt = (action) => action().catch((err) => toast(err.message));
 
 // Stretches the password in the browser; the server never sees it and only stores a hash of this.
-async function stretch(name, password) {
+export async function stretch(name, password) {
   const enc = new TextEncoder();
   const base = await crypto.subtle.importKey("raw", enc.encode(password.normalize("NFKC")), "PBKDF2", false, ["deriveBits"]);
   const salt = enc.encode(`ame-music:${name.normalize("NFKC").toLowerCase()}`);
