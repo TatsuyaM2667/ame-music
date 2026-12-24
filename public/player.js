@@ -40,6 +40,11 @@ class Player extends EventTarget {
     return (this.remote ? this.remote.duration : audio.duration) || 0;
   }
 
+  /** False while another app plays something of its own: then its queue counts, not ours. */
+  get ours() {
+    return !this.remote || Boolean(this.current?.as && this.remote.track === this.current.as);
+  }
+
   seek(time) {
     if (this.remote) this.remote.seek(Math.max(0, time));
     else this.media.currentTime = time;
@@ -72,6 +77,13 @@ class Player extends EventTarget {
     this.play(list);
   }
 
+  /** Plays `list` as it is ordered, for stations. */
+  playInOrder(list) {
+    this.shuffle = false;
+    save("shuffle", false);
+    this.play(list);
+  }
+
   order(first) {
     if (!this.shuffle) return [...this.source];
     const rest = shuffled(this.source.filter((t) => t !== first));
@@ -79,10 +91,22 @@ class Player extends EventTarget {
   }
 
   start() {
-    if (this.remote?.playing) this.remote.send("Pause");
-    this.remote = null;
-    audio.src = objectUrl(this.current.key);
-    audio.play().catch(() => {}); // autoplay can be blocked; the user presses play
+    const { current, remote } = this;
+    if (current.spotify) {
+      if (remote && remote.track === current.as) { // the same song again
+        remote.seek(0);
+        return remote.send("Play");
+      }
+      audio.removeAttribute("src"); // or the play key would bring back the song before
+      audio.load();
+      this.remote = null;
+      this.emit("order"); // remote.js has Spotify play it
+    } else {
+      if (remote?.playing) remote.send("Pause");
+      this.remote = null;
+      audio.src = objectUrl(current.key);
+      audio.play().catch(() => {}); // autoplay can be blocked; the user presses play
+    }
     this.emit("track");
     this.emit("state");
   }
@@ -94,23 +118,26 @@ class Player extends EventTarget {
 
   /** `ended`: the song ran out by itself, so "repeat one" applies; the next button always moves on. */
   next(ended = false) {
-    if (this.remote) return this.remote.send("Next");
+    if (!this.ours) return this.remote.send("Next");
     if (!this.queue.length) return;
     const mode = !ended && this.repeat === REPEAT.one ? REPEAT.all : this.repeat;
     const pos = nextIndex(this.pos, this.queue.length, mode);
-    if (pos < 0) audio.pause();
-    else this.jump(pos);
+    if (pos < 0) {
+      audio.pause();
+      this.remote?.send("Pause");
+    } else this.jump(pos);
   }
 
   previous() {
-    if (this.remote) return this.remote.send("Previous");
+    if (!this.ours) return this.remote.send("Previous");
     if (!this.queue.length) return;
-    if (audio.currentTime > 3) audio.currentTime = 0;
+    if (this.time > 3) this.seek(0);
     else this.jump(prevIndex(this.pos, this.queue.length));
   }
 
   toggle() {
     if (this.remote) return this.remote.send("PlayPause");
+    if (this.media === audio && this.current?.spotify) return this.start();
     if (!this.media.currentSrc || (this.media === audio && !this.current)) return;
     this.media.paused ? this.media.play().catch(() => {}) : this.media.pause();
   }
@@ -216,7 +243,7 @@ export function reportState(el) {
 }
 
 reportState(audio);
-player.addEventListener("track", () => announce(player.current ?? null));
+player.addEventListener("track", () => announce(player.current?.key ? player.current : null)); // Spotify announces its own
 if (media) {
   // No seekbackward/seekforward: iOS would show them instead of previous/next.
   media.setActionHandler("play", () => player.media.play());

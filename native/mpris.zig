@@ -30,9 +30,12 @@ extern fn g_dir_open(path: Str, flags: c_uint, err: Opt) Opt;
 extern fn g_dir_read_name(dir: Ptr) ?Str;
 extern fn g_dir_close(dir: Ptr) void;
 extern fn g_free(p: Opt) void;
+extern fn g_get_monotonic_time() i64;
+extern fn g_app_info_launch_default_for_uri(uri: Str, context: Opt, err: Opt) c_int;
 extern fn g_timeout_add(ms: c_uint, run: *const anyopaque, data: Opt) c_uint;
 
 const prefix = "org.mpris.MediaPlayer2.";
+const spotify = prefix ++ "spotify";
 const object = "/org/mpris/MediaPlayer2";
 const player_iface = "org.mpris.MediaPlayer2.Player";
 const properties = "org.freedesktop.DBus.Properties";
@@ -236,16 +239,36 @@ fn isPlayer(name: []const u8) bool {
 }
 
 const Command = struct { id: []const u8, method: Method, value: i64, track: []const u8 };
-const Method = enum { PlayPause, Pause, Next, Previous, SetPosition };
+const Method = enum { PlayPause, Play, Pause, Next, Previous, SetPosition, OpenUri };
 
-/// "<bus name> <method> <number> <track>"; only SetPosition uses the last two.
+/// "<bus name> <method> <number> <track>"; SetPosition uses the last two, OpenUri only the last.
 fn parse(message: []const u8) ?Command {
     var parts = std.mem.splitScalar(u8, message, ' ');
     const id = parts.next() orelse return null;
     const method = std.meta.stringToEnum(Method, parts.next() orelse return null) orelse return null;
     const value = std.fmt.parseInt(i64, parts.next() orelse return null, 10) catch return null;
     const track = parts.next() orelse return null;
+    if (method == .OpenUri and !(std.mem.eql(u8, id, spotify) and isSpotifyTrack(track))) return null;
     return if (isPlayer(id) and id.len < 256 and parts.next() == null) .{ .id = id, .method = method, .value = value, .track = track } else null;
+}
+
+/// "spotify:track:" and 22 letters or digits: nothing else may be opened from the page.
+fn isSpotifyTrack(uri: []const u8) bool {
+    const start_of_id = "spotify:track:";
+    if (uri.len != start_of_id.len + 22 or !std.mem.startsWith(u8, uri, start_of_id)) return false;
+    for (uri[start_of_id.len..]) |c| if (!std.ascii.isAlphanumeric(c)) return false;
+    return true;
+}
+
+var launched: i64 = -60_000_000; // microseconds
+
+/// Spotify is not running: start it. The page asks for the song again until it plays.
+fn onOpened(_: Opt, result: Ptr, _: Opt) callconv(.c) void {
+    if (g_dbus_connection_call_finish(bus.?, result, null)) |reply| return g_variant_unref(reply);
+    const now = g_get_monotonic_time();
+    if (now - launched < 60_000_000) return;
+    launched = now;
+    _ = g_app_info_launch_default_for_uri("spotify:", null, null);
 }
 
 /// A message from the page: a command, or "hello" when it has loaded.
@@ -262,7 +285,11 @@ pub fn onMessage(message: []const u8) void {
         if (g_variant_is_object_path(track) == 0) return; // GLib aborts on a bad one
         args = g_variant_new("(ox)", track.ptr, c.value);
     }
-    g_dbus_connection_call(b, id, object, player_iface, @tagName(c.method), args, null, 1, 1000, null, null, null);
+    if (c.method == .OpenUri) {
+        const uri = std.fmt.bufPrintSentinel(&path, "{s}", .{c.track}, 0) catch return;
+        args = g_variant_new("(s)", uri.ptr);
+    }
+    g_dbus_connection_call(b, id, object, player_iface, @tagName(c.method), args, null, 1, 1000, null, if (c.method == .OpenUri) @constCast(&onOpened) else null, null);
 }
 
 test "only known commands for other players are carried out" {
@@ -272,7 +299,9 @@ test "only known commands for other players are carried out" {
     try t.expectEqual(5000000, seek.value);
     try t.expectEqualStrings("/track/1", seek.track);
     try t.expectEqual(.PlayPause, parse("org.mpris.MediaPlayer2.chromium.instance2 PlayPause 0 ").?.method);
+    try t.expectEqual(.OpenUri, parse("org.mpris.MediaPlayer2.spotify OpenUri 0 spotify:track:7ovUcF5uHTBRzUpB6ZOmvt").?.method);
     for ([_][]const u8{
+        "org.mpris.MediaPlayer2.spotify OpenUri 0 file:///etc/passwd",                           "org.mpris.MediaPlayer2.vlc OpenUri 0 spotify:track:7ovUcF5uHTBRzUpB6ZOmvt",
         "",                                                                                      "hello",
         "org.freedesktop.login1 Pause 0 ",                                                       "org.mpris.MediaPlayer2.spotify Quit 0 ",
         "org.mpris.MediaPlayer2.spotify SetPosition x /",                                        "org.mpris.MediaPlayer2.spotify Pause 0 / 0",

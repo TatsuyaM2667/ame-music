@@ -1,10 +1,10 @@
 import { $, cover, h, icon, toast } from "./dom.js";
-import { buildCatalog, tally } from "./catalog.js";
+import { buildCatalog, station, tally } from "./catalog.js";
 import { lookUp } from "./wiki.js";
 import { watch } from "./mv.js";
 import { player, save, saved } from "./player.js";
-import { control, others } from "./remote.js";
-import { SERVICES, findSongs } from "./services.js";
+import { control, inApp, others } from "./remote.js";
+import { SERVICES, findSongs, matchSpotify } from "./services.js";
 import { api, attempt, goToGithub, store } from "./store.js";
 import { fmtTime, search as match } from "./wasm.js";
 
@@ -16,6 +16,23 @@ export async function loadCatalog() {
   const [lib, edits] = await Promise.all([files ?? api("library"), api("edits")]);
   files = lib;
   cat = buildCatalog(lib, edits);
+}
+
+/** After administrators changed something: names, songs and the page on screen. */
+export async function reload() {
+  await loadCatalog();
+  for (let i = player.queue.length - 1; i > player.pos; i--) if (player.queue[i].removed) player.removeAt(i);
+  if (player.current) player.emit("track"); // the bar and the sheet show the new names
+  dispatchEvent(new Event("hashchange"));
+}
+
+/** Takes songs out of the library for everybody. Resolves to whether that happened. */
+export async function removeTracks(tracks, what) {
+  if (!await ask(`${what}を削除しますか？全員の画面から消えます。管理画面の「削除した曲」から元に戻せます。`, "削除")) return false;
+  await api("admin/tracks", "PATCH", { edits: tracks.map((t) => ({ key: t.key, patch: { removed: true } })) });
+  await reload();
+  toast("削除しました");
+  return true;
 }
 
 export const link = (...parts) => `#/${parts.map(encodeURIComponent).join("/")}`;
@@ -59,8 +76,8 @@ function trackList(tracks, { play = (t) => player.play(tracks, t), note, menu, l
       t.mv && h("button.mv", { onclick: () => watch(t), "aria-label": `${t.title}のMVを見る` }, "MV"))),
     note
       ? h("span.note", null, note(t, i))
-      : h("a.note", { href: cat.albums.has(t.album) ? link("album", t.album) : null }, cat.albums.has(t.album) ? t.album : ""),
-    likeButton("track", t.key),
+      : !t.key ? h("span.note", null, "Spotify") : h("a.note", { href: cat.albums.has(t.album) ? link("album", t.album) : null }, cat.albums.has(t.album) ? t.album : ""),
+    t.key ? likeButton("track", t.key) : h("span"),
     h("span.time", null, fmtTime(t.duration)),
     iconButton("その他", "more", (e) => openMenu(e.currentTarget, t, menu?.(t, i))),
   )));
@@ -105,12 +122,14 @@ function openMenu(anchor, track, extra = []) {
   const menu = $("menu");
   const item = (label, run) => h("button", { onclick: () => { menu.hidePopover(); run(); } }, label);
   const mine = store.playlists.filter((p) => p.mine);
-  menu.replaceChildren(...[
+  menu.replaceChildren(...(track.key ? [
     item("次に再生", () => { player.enqueue([track], true); toast("次に再生します"); }),
+    item("この曲からステーション", () => tune(track.title, track.artists.map((a) => [a, 1]), cat.tracks, track)),
     item(store.liked("track", track.key) ? "お気に入りから外す" : "お気に入りに追加", () => attempt(() => store.toggleLike("track", track.key))),
     item("再生待ちの最後に追加", () => { player.enqueue([track], false); toast("再生待ちに追加しました"); }),
     ...extra.map(([label, run]) => item(label, run)),
     store.admin && item("曲の情報を編集", () => (location.hash = link("admin", "track", track.key))),
+    store.admin && item("曲を削除", () => attempt(() => removeTracks([track], `「${track.title}」`))),
     h("hr"),
     ...mine.map((p) => item(`「${p.name}」に追加`, () => attempt(async () => {
       if (p.tracks.includes(track.key)) return toast(`「${p.name}」にはもう入っています`);
@@ -118,7 +137,12 @@ function openMenu(anchor, track, extra = []) {
       toast(`「${p.name}」に追加しました`);
     }))),
     item("新しいプレイリストに追加", () => newPlaylist([track.key])),
-  ].filter(Boolean));
+  ] : [ // shortcut: songs from Spotify fit in the queue only; playlists and likes hold keys of our own files
+    item("次に再生", () => { player.enqueue([track], true); toast("次に再生します"); }),
+    item("再生待ちの最後に追加", () => { player.enqueue([track], false); toast("再生待ちに追加しました"); }),
+    ...extra.map(([label, run]) => item(label, run)),
+    item("Spotifyで開く", () => (location.href = SERVICES.Spotify(track))),
+  ]).filter(Boolean));
   menu.showPopover();
   const at = anchor.getBoundingClientRect();
   const { offsetWidth: w, offsetHeight: ht } = menu;
@@ -148,12 +172,85 @@ export async function newPlaylist(tracks = []) {
   });
 }
 
+// ---- Stations and months -----------------------------------------------
+
+/** Starts a station around some artists, given as [name, 0..1]. */
+function tune(name, taste, tracks = cat.tracks, first) {
+  const list = station(tracks.filter((t) => t !== first), new Map(taste));
+  player.playInOrder(first ? [first, ...list] : list);
+  toast(`「${name}」のステーションを再生します`);
+}
+
+// Covers with a paper strip, like the CDs the app is named after. The strip says what it is.
+const strip = (label, art, size, name) => h("span.stripped", null, h("span.strip", { ariaHidden: "true" }, label), cover(art, name, size, "art"));
+
+/** `counts`: the member's plays per track, all time. */
+function stations(counts) {
+  const top = tally(counts, cat.byKey, (t) => t.artists);
+  const taste = top.map(({ name, n }) => [name, n / top[0].n]);
+  const heard = new Set(counts.map((c) => c.key));
+  const fresh = cat.tracks.filter((t) => !heard.has(t.key));
+  const favourite = byKeys(counts.map((c) => c.key)).find((t) => t.art);
+  const bySongs = [...cat.artists.values()].sort((a, b) => b.tracks.length - a.tracks.length).map((a) => a.name);
+  const artists = [...new Set([...top.map((t) => t.name), ...bySongs])].map((n) => cat.artists.get(n)).filter((a) => a.image && a.tracks.length > 1).slice(0, 10);
+  const card = (name, sub, art, size, run) => h("button.card", { onclick: run, "aria-label": `${name}のステーションを再生` },
+    strip("ステーション", art, size, name), h("b", null, name), h("small", null, sub));
+  return [
+    taste.length > 0 && card("あなた向け", "よく聴くアーティストを中心に", favourite?.art, 512, () => tune("あなた向け", taste)),
+    fresh.length > 0 && heard.size > 0 && card("まだ聴いていない曲", `${fresh.length}曲から好みに近い順に`, fresh.find((t) => t.art)?.art, 512, () => tune("まだ聴いていない曲", taste, fresh)),
+    ...artists.map((a) => card(a.name, "と近いアーティスト", a.image, 400, () => tune(a.name, [[a.name, 1]]))),
+  ];
+}
+
+const monthOf = (at) => new Date(at + 9 * 36e5).toISOString().slice(0, 7); // in Japan, as functions/api/months.js counts
+const monthName = (month) => `${Number(month.slice(0, 4))}年${Number(month.slice(5))}月`;
+
+/** Newest first: what the member played most in each month, and what was added to the library. */
+async function monthly() {
+  const months = new Map();
+  const at = (m) => months.get(m) ?? months.set(m, { month: m, plays: new Map(), top: [], added: [] }).get(m);
+  for (const { month, key, n } of await api("months")) {
+    const track = cat.byKey.get(key);
+    if (!track) continue;
+    at(month).top.push(track);
+    at(month).plays.set(key, n);
+  }
+  for (const t of [...cat.tracks].sort(newest)) at(monthOf(t.added)).added.push(t);
+  return [...months.values()].sort((a, b) => b.month.localeCompare(a.month));
+}
+
+const monthCard = ({ month, top, added }) => {
+  const list = top.length ? top : added;
+  return h("a.card", { href: link("months", month) },
+    strip([h("span.upright", null, String(Number(month.slice(5)))), "月"], list.find((t) => t.art)?.art, 512, monthName(month)),
+    h("b", null, monthName(month)), h("small", null, top.length ? `よく聴いた${top.length}曲` : `追加した${added.length}曲`));
+};
+
+async function months(id) {
+  const all = await monthly();
+  if (!id) return [h("h1", null, "月ごとのプレイリスト"), grid(all.map(monthCard))];
+  const m = all.find((x) => x.month === id);
+  if (!m) return null;
+  const { top, added, plays } = m;
+  const main = top.length ? top : added;
+  return [
+    pageHead({ art: main.find((t) => t.art)?.art, size: 512, title: monthName(id), tracks: main,
+      sub: [top.length ? "この月によく聴いた曲" : "この月に追加した曲", h("br"), `${main.length}曲、${totalTime(main)}`],
+      actions: [button("プレイリストに保存", "plus", () => attempt(async () => {
+        location.hash = link("playlist", await store.createPlaylist(`${monthName(id)}${top.length ? "によく聴いた曲" : "に追加した曲"}`, main.map((t) => t.key)));
+        toast("保存しました");
+      }))] }),
+    trackList(main, top.length ? { lead: "both", note: (t) => `${plays.get(t.key)}回` } : {}),
+    top.length > 0 && added.length > 0 && section("この月に追加した曲", trackList(added)),
+  ];
+}
+
 // ---- Views -------------------------------------------------------------
 
 const newest = (a, b) => b.added - a.added;
 
 async function home() {
-  const [mine, week] = await Promise.all([api("plays"), api("ranking?who=all&days=7")]);
+  const [mine, week, always, byMonth] = await Promise.all([api("plays"), api("ranking?who=all&days=7"), api("ranking"), monthly()]);
   const recent = byKeys([...new Set(mine.map((p) => p.key))]).slice(0, 6);
   const hot = byKeys(week.tracks.map((t) => t.key)).slice(0, 6);
   const plays = new Map(week.tracks.map((t) => [t.key, t.n]));
@@ -170,6 +267,8 @@ async function home() {
     h("div.cols", null,
       hot.length > 0 && section("今週よく聴かれている曲", trackList(hot, { lead: "both", note: (t) => `${plays.get(t.key)}回` }), "#/ranking/tracks/7/all"),
       recent.length > 0 && section("最近聴いた曲", trackList(recent, { note: () => "" }), "#/history/me")),
+    section("ステーション", shelf(stations(always.tracks).filter(Boolean))),
+    byMonth.length > 0 && section("月ごとのプレイリスト", shelf(byMonth.slice(0, 12).map(monthCard)), "#/months"),
     videos.length > 0 && section("MV", shelf(videos.slice(0, 12).map((t) => mvCard(t, videos))), "#/mv"),
     store.playlists.length > 0 && section("プレイリスト", shelf(store.playlists.map(playlistCard)), "#/library/playlists"),
     // Set like a festival bill: the more songs here, the bigger the name.
@@ -186,21 +285,36 @@ function mv() {
   return [h("h1", null, "MV"), grid(videos.map((t) => mvCard(t, videos)), "wide")];
 }
 
-// Songs outside the library: found here, played by the service the user picked.
+// Songs outside the library: found here, played by the service the user picked. In the desktop app Spotify plays
+// them for us, as part of our own queue; everything else opens in the browser.
 let service = saved("service", "Spotify");
 let asked = ""; // the text the list on screen belongs to
 const outside = h("section", { hidden: true });
 const jump = button("ほかのサービスの曲へ", null, () => outside.scrollIntoView(), { hidden: true, className: "btn jump" }); // our own matches can fill many screens
 let songs = [];
+let matching = Promise.resolve(); // done when the songs know their Spotify ids
+let matched = false;
+
+async function playOutside(song) {
+  toast(matched ? "Spotifyで再生します" : "Spotifyの曲と照合してから再生します");
+  await matching;
+  if (song.spotify) return player.play(songs.filter((s) => s.spotify), song);
+  toast("この曲は自動で再生できないため、Spotifyの検索を開きます");
+  location.href = SERVICES.Spotify(song); // the app opens it in the browser
+}
 
 function showOutside(message) {
   const pick = h("select", { "aria-label": "開くサービス", onchange: (e) => { save("service", service = e.target.value); showOutside(); } },
-    Object.keys(SERVICES).map((name) => h("option", { value: name, selected: name === service }, `${name}で開く`)));
-  outside.replaceChildren(h("div.head", null, h("h2", null, "ほかのサービス"), pick),
+    Object.keys(SERVICES).map((name) => h("option", { value: name, selected: name === service }, inApp && name === "Spotify" ? "Spotifyで再生" : `${name}で開く`)));
+  outside.replaceChildren(...[h("div.head", null, h("h2", null, "ほかのサービス"), pick),
+    inApp && service === "Spotify" && !message && h("p.hint", null, matched ? "曲を押すと、Spotifyが再生します。" : "Spotifyの曲と照合しています。数秒かかります。"),
     message ? h("p.hint", null, message) : h("ol.tracks.outside", null, songs.map((s) => h("li.row", null,
-      h("a.hit", { href: SERVICES[service](s), target: "_blank", rel: "noreferrer", "aria-label": `${s.title}（${s.artist}）を${service}で開く` }, cover(s.art, s.title)),
+      inApp && service === "Spotify"
+        ? h("button.hit", { onclick: () => playOutside(s), "aria-label": `${s.title}（${s.artist}）をSpotifyで再生` }, cover(s.art, s.title))
+        : h("a.hit", { href: SERVICES[service](s), target: "_blank", rel: "noreferrer", "aria-label": `${s.title}（${s.artist}）を${service}で開く` }, cover(s.art, s.title)),
       h("span.txt", null, h("span.name", null, s.title), h("span.sub", null, s.artist)),
-      h("span.note", null, s.album), h("span.time", null, fmtTime(s.duration))))));
+      h("span.note", null, inApp && service === "Spotify" && matched && !s.spotify ? "Spotifyの検索で開く" : s.album), h("span.time", null, fmtTime(s.duration)),
+      inApp && service === "Spotify" && (s.spotify ? iconButton("その他", "more", (e) => openMenu(e.currentTarget, s)) : h("span.round")))))].filter(Boolean));
 }
 
 let typing = 0;
@@ -213,6 +327,13 @@ function lookOutside(text) {
     const found = await findSongs(text).catch(() => null);
     if (asked !== text) return;
     songs = found ?? [];
+    matched = false;
+    const mine = songs;
+    matching = matchSpotify(mine).catch(() => {}).then(() => { // unmatched songs still open a search
+      if (songs !== mine) return;
+      matched = true;
+      if (mine.length) showOutside();
+    });
     showOutside(!found ? "検索できませんでした。少し待ってからやり直してください。" : !songs.length && "見つかりませんでした。");
     if (!found) asked = "";
   }, 600);
@@ -345,7 +466,7 @@ async function artist(name) {
   const top = a.tracks.filter((t) => plays.has(t.key)).sort((x, y) => plays.get(y.key) - plays.get(x.key)).slice(0, 5);
   return [
     pageHead({ art: a.image ?? a.art, size: a.image ? 400 : 512, title: a.name, tracks: a.tracks,
-      actions: [likeButton("artist", a.name), editLink("artist", a.name)], sub: `${a.tracks.length}曲、アルバム${a.albums.size}枚` }),
+      actions: [button("ステーション", null, () => tune(a.name, [[a.name, 1]])), likeButton("artist", a.name), editLink("artist", a.name)], sub: `${a.tracks.length}曲、アルバム${a.albums.size}枚` }),
     top.length > 0 && section("よく聴かれている曲", trackList(top, { note: (t) => `${plays.get(t.key)}回` })),
     a.albums.size > 0 && section("アルバム", shelf([...a.albums].sort((x, y) => (y.year ?? 0) - (x.year ?? 0) || y.added - x.added).map(albumCard))),
     about(a),
@@ -494,7 +615,7 @@ async function account() {
   ];
 }
 
-export const views = { home, search, mv, library, album, artist, playlist, ranking, history, queue, account };
+export const views = { home, search, mv, library, album, artist, playlist, ranking, history, queue, account, months };
 
 /** Highlights the playing track wherever it is listed. */
 export function markPlaying() {

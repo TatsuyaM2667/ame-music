@@ -1,6 +1,6 @@
 import assert from "node:assert/strict";
 import test from "node:test";
-import { renameArtist, buildCatalog, splitArtists, tally } from "../public/catalog.js";
+import { renameArtist, buildCatalog, splitArtists, station, tally } from "../public/catalog.js";
 
 const track = (key, artist, album) => ({ key, title: key, artist, album, art: null, added: 1 });
 
@@ -43,4 +43,35 @@ test("renameArtist: changes only that artist and keeps the separators", () => {
   assert.equal(renameArtist("A feat. B、C / A", "A", "Z"), "Z feat. B、C / Z");
   assert.equal(renameArtist("AB, A", "A", "Z"), "AB, Z");
   assert.equal(renameArtist("AB", "A", "Z"), "AB");
+});
+
+test("added songs join the library, removed ones leave it, and both can be undone", () => {
+  const library = { tracks: [track("1", "A", "X"), track("2", "B", "X")] };
+  const none = { tracks: {}, artists: {}, songs: [] };
+  const songs = [{ ...track("new", "C", "Y"), year: 2020 }];
+  const c = buildCatalog(library, { ...none, songs, tracks: { 2: { removed: true } } });
+  assert.deepEqual(c.tracks.map((t) => t.key), ["1", "new"]);
+  assert.deepEqual(c.removed.map((t) => t.key), ["2"]);
+  assert.equal(c.byKey.has("2") || c.artists.has("B"), false);
+  assert.equal(c.albums.get("Y").year, 2020);
+  assert.equal(buildCatalog(library, { ...none, songs }).byKey.get("new"), c.byKey.get("new")); // the same object, for the queue
+  assert.deepEqual(buildCatalog(library, none).tracks.map((t) => t.key), ["1", "2"]);
+});
+
+test("station: every song once, close artists first, and no artist twice in a row while there is a choice", () => {
+  const tracks = [];
+  for (let i = 0; i < 100; i++) tracks.push(track(`far${i}`, `F${i}`, ""));
+  for (let i = 0; i < 10; i++) tracks.push(track(`seed${i}`, "S", ""), track(`friend${i}`, "P", ""));
+  tracks.push(track("duet", "S, P", ""));
+  buildCatalog({ tracks });
+  let x = 1;
+  const random = () => (x = (x * 48271) % 2147483647) / 2147483647; // the same numbers every run
+  const list = station(tracks, new Map([["S", 1]]), random);
+  assert.equal(new Set(list).size, tracks.length);
+  assert.ok(list[0].artists.includes("S"));
+  assert.equal(list.some((t, i) => i && t.artists.some((a) => list[i - 1].artists.includes(a))), false);
+  const place = (name) => { const at = list.flatMap((t, i) => (t.key.startsWith(name) ? [i] : [])); return at.reduce((a, b) => a + b) / at.length; };
+  assert.ok(place("seed") < place("far") && place("friend") < place("far"));
+  assert.equal(station([], new Map()).length, 0);
+  assert.equal(station(tracks.filter((t) => t.artist === "S"), new Map()).length, 10); // no choice
 });

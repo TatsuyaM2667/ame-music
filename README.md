@@ -15,6 +15,7 @@ https://ame-music.pages.dev/ （ログインが必要。アカウントの作成
 - 管理画面。曲名、アーティスト名、アルバム名、曲順、発売年、ジャケット、アーティスト写真と紹介を変えられる
 - 再生履歴とランキング。履歴を他のメンバーに見せるかは各自で選べる
 - 名前とパスワード、または GitHub でログイン
+- 好きなアーティストや曲に近い曲が続くステーションと、月ごとのプレイリスト（よく聴いた曲、追加した曲）
 - ほかのサービスの曲も検索し、Spotify、Apple Music、YouTube Music、YouTube、SoundCloud で開ける
 - Linux 用のデスクトップアプリ。Spotify やブラウザで再生中の曲も、同じ画面で表示・操作できる
 
@@ -81,9 +82,11 @@ make uninstall-app
 
 Spotify やブラウザ（Apple Music、YouTube Music など）で再生を始めると、AME Music の再生バーに曲名とジャケットが出て、帯の色も変わります。一時停止、曲送り、再生位置の変更ができ、歌詞があれば再生に合わせて流れます。同時に鳴るのは 1 つだけで、片方を再生するともう片方は止まります。
 
+Spotify の Linux アプリ（`flatpak install --user flathub com.spotify.Client`）を入れてログインしておくと、検索の「ほかのサービス」で選んだ曲を、AME Music に代わって Spotify が再生します。Spotify が起動していなければ自動で起動します。自分の曲と Spotify の曲は、同じ再生待ちに並べられます。Spotify 側の曲は ListenBrainz で照合するので、新しい曲や珍しい曲は見つからないことがあり、その場合は Spotify の検索を開きます。無料プランでは、曲を指定した再生が制限されることがあります。
+
 音は元のアプリから出ます。MPRIS に対応したプレーヤーなら、サービスを問わず使えます。ブラウザは曲のページの URL を伝えないことがあり、そのときはサービス名の代わりにブラウザ名が出ます。
 
-曲の検索は [iTunes Search API](https://performance-partners.apple.com/search-api)、歌詞は [LRCLIB](https://lrclib.net/) を使います。検索した言葉は Apple に、再生中の曲名とアーティスト名は LRCLIB に送られます。
+曲の検索は [iTunes Search API](https://performance-partners.apple.com/search-api)、歌詞は [LRCLIB](https://lrclib.net/) を使います。検索した言葉は Apple に、見つかった曲名とアーティスト名は ListenBrainz に、再生中の曲名とアーティスト名は LRCLIB に送られます。
 
 ### 操作と設定
 
@@ -134,7 +137,13 @@ npx wrangler pages secret put GITHUB_CLIENT_ID --project-name ame-music
 npx wrangler pages secret put GITHUB_CLIENT_SECRET --project-name ame-music
 ```
 
-## 曲を追加する
+## 曲の追加と削除
+
+管理画面の「曲を追加」に、MP3、M4A、FLAC、OGG、WAV のファイルをドロップします（1 曲 100 MB まで）。曲名、アーティスト、アルバム、ジャケット、歌詞は、MP3、M4A、FLAC ならファイルから読み取ります。同じ名前の `.lrc` を一緒に選ぶと、その歌詞が付きます。ファイルは R2 の `ame-music/songs/` に、曲の情報は D1 に入ります。`library.json` は書き換えません。
+
+曲の「…」か管理画面の「削除」で、全員の画面から消えます。管理画面の「削除した曲」から元に戻せます。管理画面から追加した曲は、そこからファイルごと完全に削除できます。`library.json` にある曲のファイルは、削除しても R2 に残ります。
+
+### まとめて作り直す
 
 曲の情報をまとめた `music_index.json` から、画像と `library.json` を作ります。
 

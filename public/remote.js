@@ -1,5 +1,6 @@
 // Songs playing in other apps on this PC (Spotify, a browser tab). Only the desktop app can see them:
 // native/mpris.zig reports them as "ame-players" events and carries out the commands sent back.
+import { toast } from "./dom.js";
 import { player } from "./player.js";
 import { serviceOf } from "./services.js";
 
@@ -58,10 +59,53 @@ function show(track) {
   player.emit("state");
 }
 
+// ---- Songs of our queue that Spotify plays for us ------------------------
+
+const SPOTIFY = "org.mpris.MediaPlayer2.spotify";
+export const inApp = Boolean(bridge);
+const spotify = () => others.find((t) => t.id === SPOTIFY);
+const order = (command, value) => bridge.postMessage(`${SPOTIFY} ${command} 0 ${value}`);
+
+/** Whether Spotify's report is about the song it was asked for. It may play another edition, with another id. */
+export function accepts(song, report) {
+  if (!song?.spotify || song.as || !report?.playing || report.track.includes("/ad/")) return false;
+  return report.track.includes(song.spotify) || (song.before !== undefined && report.track !== song.before);
+}
+
+/** Asks until the song plays: Spotify may have to start first, and ignores requests while it does. */
+player.addEventListener("order", async () => {
+  const song = player.current;
+  song.as = null;
+  song.before = spotify()?.track ?? "";
+  for (let i = 0; i < 10; i++) {
+    if (i > 0 && spotify()?.track.includes(song.spotify)) order("Play", "/");
+    else order("OpenUri", `spotify:track:${song.spotify}`);
+    if (i === 1) toast("Spotifyの準備を待っています");
+    await new Promise((done) => setTimeout(done, 3000));
+    if (player.current !== song || song.as) return;
+  }
+  toast("Spotifyで再生できませんでした。Spotifyを開いて、ログインしているか確認してください");
+});
+
+const left = () => player.remote.duration - player.remote.time;
+
+// Moves on just before the end, or Spotify would start a song of its own choice.
+setInterval(() => {
+  if (player.remote?.playing && player.ours && player.remote.duration && left() < 0.7) player.next(true);
+}, 200);
+
 addEventListener("ame-players", ({ detail }) => {
+  const ending = player.remote && player.ours && player.remote.duration > 0 && left() < 3;
   const playing = new Set(others.filter((t) => t.playing).map((t) => t.id));
   others = merge(others, detail);
-  const started = others.find((t) => t.playing && !playing.has(t.id));
+  const song = player.current;
+  let started = others.find((t) => t.playing && !playing.has(t.id));
+  if (accepts(song, spotify())) {
+    started = spotify();
+    song.as = started.track;
+  } else if (ending && song.as && spotify()?.track !== song.as) {
+    return player.next(true); // it ended between two looks at the clock
+  }
   if (started && !first) { // one thing plays at a time
     player.media.pause();
     for (const t of others) if (t.playing && t !== started) t.send("Pause");

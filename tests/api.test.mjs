@@ -1,5 +1,5 @@
 import assert from "node:assert/strict";
-import { readFileSync } from "node:fs";
+import { readFileSync, readdirSync } from "node:fs";
 import { DatabaseSync } from "node:sqlite";
 import test, { beforeEach } from "node:test";
 import * as guard from "../functions/api/_middleware.js";
@@ -9,12 +9,14 @@ import * as github from "../functions/api/auth/github.js";
 import * as adminGuard from "../functions/api/admin/_middleware.js";
 import * as adminArtist from "../functions/api/admin/artist.js";
 import * as adminImages from "../functions/api/admin/images.js";
+import * as adminSongs from "../functions/api/admin/songs.js";
 import * as adminTracks from "../functions/api/admin/tracks.js";
 import * as edits from "../functions/api/edits.js";
 import * as art from "../functions/art/u/[file].js";
 import * as likes from "../functions/api/likes.js";
 import * as me from "../functions/api/me.js";
 import * as playlists from "../functions/api/playlists/[[id]].js";
+import * as months from "../functions/api/months.js";
 import * as plays from "../functions/api/plays.js";
 import * as ranking from "../functions/api/ranking.js";
 import { stretch } from "../public/store.js";
@@ -23,7 +25,8 @@ import { resetSql } from "../scripts/reset_password.mjs";
 // Minimal D1 stand-in over SQLite, so the real SQL and schema are exercised.
 function d1() {
   const db = new DatabaseSync(":memory:");
-  for (const file of ["0001_init", "0002_github", "0003_admin"]) db.exec(readFileSync(new URL(`../migrations/${file}.sql`, import.meta.url), "utf8"));
+  const dir = new URL("../migrations/", import.meta.url);
+  for (const file of readdirSync(dir).sort()) db.exec(readFileSync(new URL(file, dir), "utf8"));
   const prepare = (sql, args = []) => ({
     bind: (...a) => prepare(sql, a),
     first: async () => db.prepare(sql).get(...args) ?? null,
@@ -43,10 +46,10 @@ async function call(method, path, { body, cookie, origin = "https://x" } = {}) {
   const [, , head, tail] = url.pathname.split("/");
   const [mod, params] = {
     auth: tail === "github" ? [github, {}] : [auth, { action: tail }], me: [me, {}], likes: [likes, {}], plays: [plays, {}], ranking: [ranking, {}],
-    edits: [edits, {}], admin: [{ artist: adminArtist, images: adminImages, tracks: adminTracks }[tail], {}],
+    edits: [edits, {}], months: [months, {}], admin: [{ artist: adminArtist, images: adminImages, songs: adminSongs, tracks: adminTracks }[tail], {}],
     playlists: [playlists, { id: tail && [tail] }],
   }[head] ?? [media, {}];
-  const request = new Request(url, { method, body: body instanceof FormData ? body : body && JSON.stringify(body), headers: { origin, ...(cookie && { cookie }) } });
+  const request = new Request(url, { method, body: body instanceof FormData || body instanceof Blob ? body : body && JSON.stringify(body), headers: { origin, ...(cookie && { cookie }) } });
   const data = {};
   const handle = () => mod[`onRequest${method[0]}${method.slice(1).toLowerCase()}`]({ request, env, params, data });
   const next = head === "admin" ? () => adminGuard.onRequest({ data, next: handle }) : handle;
@@ -212,7 +215,7 @@ test("renaming an artist moves the likes and the profile", async () => {
   await call("PATCH", "/api/admin/artist", { cookie, body: { name: "Other", edit: { bio: "o" } } });
   await rename("Other", "New");
   assert.deepEqual((await call("GET", "/api/edits", { cookie })).data, {
-    tracks: { x: { artist: "New" } }, artists: { New: { bio: "b", photo: "artist-0123456789abcdef" } },
+    tracks: { x: { artist: "New" } }, artists: { New: { bio: "b", photo: "artist-0123456789abcdef" } }, songs: [],
   });
 });
 
@@ -236,4 +239,61 @@ test("pictures: listed from the bucket, only JPEGs are stored, and they are serv
   assert.match(id, /^u\/[0-9a-f]{16}$/);
   assert.equal((await art.onRequestGet({ env, params: { file: `${id.slice(2)}-512.jpg` } })).status, 200);
   assert.equal((await art.onRequestGet({ env, params: { file: "../library.json" } })).status, 404);
+});
+
+test("songs: added with their file, taken out, put back, and deleted for good only when taken out", async () => {
+  const cookie = await join("aa");
+  const files = new Map([["old.mp3", 1]]);
+  env.MUSIC = {
+    put: async (key, body, { httpMetadata }) => files.set(key, httpMetadata.contentType), head: async (key) => files.get(key) ?? null,
+    delete: async (keys) => keys.forEach((k) => files.delete(k)),
+  };
+  const songs = (method, query = "", body) => call(method, `/api/admin/songs${query}`, { cookie, body });
+  const file = new Blob(["sound"]);
+  assert.equal((await songs("PUT", "?type=mp3", file)).status, 403); // members cannot add
+  env.DB.raw.exec("UPDATE users SET admin = 1");
+  assert.equal((await songs("PUT", "?type=html", file)).status, 400);
+  const { key } = (await songs("PUT", "?type=mp3", file)).data;
+  assert.match(key, /^ame-music\/songs\/[0-9a-f]{32}\.mp3$/);
+  assert.equal(files.get(key), "audio/mpeg");
+
+  const song = { key, title: "T", artist: "A", album: "Unknown", duration: 12.5, year: 2020, lrc: "[00:01.00]la" };
+  for (const bad of [{ title: "" }, { duration: null }, { duration: -1 }, { key: "old.mp3" }, { removed: true }, { mv: "x" }, { art: "../x" }]) {
+    assert.equal((await songs("POST", "", { ...song, ...bad })).status, 400, JSON.stringify(bad));
+  }
+  assert.equal((await songs("POST", "", { ...song, key: key.replace(/[0-9a-f]{32}/, "0".repeat(32)) })).status, 404);
+  assert.equal((await songs("POST", "", song)).status, 200);
+  const listed = async () => (await call("GET", "/api/edits", { cookie })).data;
+  const [added] = (await listed()).songs;
+  const lrc = key.replace("mp3", "lrc");
+  assert.ok(added.added > 0);
+  assert.deepEqual({ ...added, added: 0 }, { key, title: "T", artist: "A", album: "Unknown", duration: 12.5, year: 2020, art: null, lrc, added: 0 });
+
+  const wipe = (k) => songs("DELETE", `?key=${encodeURIComponent(k)}`);
+  const edit = (k, removed) => call("PATCH", "/api/admin/tracks", { cookie, body: { edits: [{ key: k, patch: { removed } }] } });
+  assert.equal((await wipe(key)).status, 404); // still in the library
+  assert.equal((await edit(key, "yes")).status, 400);
+  await edit(key, true);
+  await edit("old.mp3", true);
+  assert.deepEqual((await listed()).tracks, { [key]: { removed: true }, "old.mp3": { removed: true } });
+  assert.equal((await wipe("old.mp3")).status, 404); // files from library.json always stay
+  await edit("old.mp3", null);
+  assert.equal((await wipe(key)).status, 200);
+  assert.deepEqual([...files.keys()], ["old.mp3"]);
+  assert.deepEqual(await listed(), { tracks: {}, artists: {}, songs: [] });
+});
+
+test("months: each member's own most played songs, by the date in Japan", async () => {
+  const cookie = await join("aa");
+  await join("bb");
+  const play = (user, key, at) => env.DB.raw.prepare("INSERT INTO plays VALUES (?, ?, ?)").run(user, key, Date.parse(at));
+  play(1, "a", "2026-11-30T14:59:00Z");
+  play(1, "b", "2026-11-30T15:00:00Z"); // already December in Japan
+  play(1, "c", "2026-12-05T00:00:00Z");
+  play(1, "c", "2026-12-06T00:00:00Z");
+  play(2, "x", "2026-12-06T00:00:00Z");
+  for (let i = 0; i < 60; i++) play(1, `o${i}`, "2026-10-10T00:00:00Z");
+  const { data } = await call("GET", "/api/months", { cookie });
+  assert.deepEqual(data.slice(0, 3), [{ month: "2026-12", key: "c", n: 2 }, { month: "2026-12", key: "b", n: 1 }, { month: "2026-11", key: "a", n: 1 }]);
+  assert.equal(data.length, 53); // 50 a month at most
 });

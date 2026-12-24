@@ -11,17 +11,28 @@ export const renameArtist = (text, from, to) => text.split(SEPARATOR).map((s, i)
 
 const group = (map, key, make) => map.get(key) ?? map.set(key, make()).get(key);
 
-/** Indexes the library by track key, album name and artist name, with the administrators' edits laid over it. */
-export function buildCatalog({ tracks, artists: images = {} }, edits = { tracks: {}, artists: {} }) {
+/** Indexes the library by track key, album name and artist name, with the administrators' songs and edits laid over it. */
+export function buildCatalog({ tracks: files, artists: images = {} }, edits = { tracks: {}, artists: {}, songs: [] }) {
+  const known = new Set(files.map((t) => t.key));
+  const uploaded = new Set(edits.songs?.map((s) => s.key));
+  files.push(...(edits.songs ?? []).filter((s) => !known.has(s.key)).map((s) => ({ ...s, uploaded: true })));
+  const tracks = [];
+  const removed = [];
   const byKey = new Map();
   const albums = new Map();
   const artists = new Map();
-  for (const t of tracks) {
+  for (const t of files) {
+    if (t.uploaded && !uploaded.has(t.key)) continue; // deleted for good since the last build
     // The same objects are updated on every build, so the play queue shows edits too.
-    t.orig ??= { title: t.title, artist: t.artist, album: t.album, art: t.art, no: undefined, year: undefined };
+    t.orig ??= { title: t.title, artist: t.artist, album: t.album, art: t.art, no: t.no, year: t.year, removed: undefined };
     Object.assign(t, t.orig, edits.tracks[t.key]);
-    byKey.set(t.key, t);
     t.artists = splitArtists(t.artist);
+    if (t.removed) {
+      removed.push(t);
+      continue;
+    }
+    tracks.push(t);
+    byKey.set(t.key, t);
     // Files without an album tag say "Unknown"; that is not an album.
     const album = t.album && t.album !== "Unknown"
       ? group(albums, t.album, () => ({ name: t.album, tracks: [], art: null, added: 0, year: undefined }))
@@ -46,7 +57,7 @@ export function buildCatalog({ tracks, artists: images = {} }, edits = { tracks:
     const owner = album.tracks[0].artists.find((a) => album.tracks.every((t) => t.artists.includes(a)));
     album.artist = names.size === 1 ? album.tracks[0].artist : owner ?? "さまざまなアーティスト";
   }
-  return { tracks, byKey, albums, artists, photos: images };
+  return { tracks, removed, byKey, albums, artists, photos: images };
 }
 
 /** Sums per-track counts [{ key, n }] by whatever names `namesOf` gives a track, highest first. */
@@ -57,4 +68,31 @@ export function tally(counts, byKey, namesOf) {
     if (track) for (const name of namesOf(track)) sums.set(name, (sums.get(name) ?? 0) + n);
   }
   return [...sums].map(([name, n]) => ({ name, n })).sort((a, b) => b.n - a.n);
+}
+
+/**
+ * A radio programme: every song once, so it lasts for days. The closer a song is to `taste` (artist name -> 0..1),
+ * the earlier it tends to come. Artists who sing together with those count half. It opens with a favourite, and never
+ * plays the same artist twice in a row while there is a choice.
+ */
+export function station(tracks, taste, random = Math.random) {
+  const near = new Map(taste);
+  const songs = new Map(); // artist -> how many there are
+  for (const t of tracks) {
+    const best = Math.max(0, ...t.artists.map((a) => taste.get(a) ?? 0));
+    for (const a of t.artists) {
+      near.set(a, Math.max(near.get(a) ?? 0, best / 2));
+      songs.set(a, (songs.get(a) ?? 0) + 1);
+    }
+  }
+  // A favourite's songs weigh as much as the whole library together, so one with few songs is heard as often as one with many.
+  const weight = (t) => 1 + tracks.length * Math.max(0, ...t.artists.map((a) => (near.get(a) ?? 0) / songs.get(a)));
+  const rest = tracks.map((t) => [random() ** (1 / weight(t)), t]).sort((a, b) => b[0] - a[0]).map(([, t]) => t); // a weighted draw
+  const out = [];
+  while (rest.length) {
+    const last = out.at(-1)?.artists;
+    const next = rest.findIndex((t) => (last ? !t.artists.some((a) => last.includes(a)) : t.artists.some((a) => taste.get(a) === 1)));
+    out.push(...rest.splice(Math.max(0, next), 1));
+  }
+  return out;
 }

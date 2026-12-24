@@ -1,12 +1,13 @@
 import assert from "node:assert/strict";
 import test from "node:test";
-import { SERVICES, findLyrics, findSongs, serviceOf } from "../public/services.js";
+import { SERVICES, findLyrics, findSongs, matchSpotify, serviceOf } from "../public/services.js";
 
 // remote.js needs a page: just enough of one to load it.
 globalThis.document = { getElementById: () => new EventTarget() };
 globalThis.addEventListener = () => {};
+globalThis.setInterval = () => {}; // its clock would keep the test running
 globalThis.fetch = async () => new Response(Uint8Array.of(0, 97, 115, 109, 1, 0, 0, 0), { headers: { "content-type": "application/wasm" } }); // an empty module
-const { choose, merge } = await import("../public/remote.js");
+const { accepts, choose, merge } = await import("../public/remote.js");
 
 const reply = (data, status = 200) => async (url) => (reply.url = url, new Response(JSON.stringify(data), { status }));
 
@@ -20,6 +21,35 @@ test("findSongs: keeps songs with a web link; every service gets an address", as
   for (const open of Object.values(SERVICES)) assert.equal(new URL(open(songs[0])).protocol, "https:");
   assert.equal(new URL(SERVICES.YouTube(songs[0])).searchParams.get("search_query"), "A & B C");
   await assert.rejects(findSongs("x", reply({}, 403)));
+});
+
+test("matchSpotify: asks with the names of the US store too, and leaves unknown songs without an id", async () => {
+  const id = "7ovUcF5uHTBRzUpB6ZOmvt";
+  const songs = [{ title: "きらり (feat. X)", artist: "藤井 風", ids: [1, 9] }, { title: "?", artist: "藤井 風", ids: [2, 9] }];
+  let asked;
+  await matchSpotify(songs, async (url, options) => {
+    if (url.startsWith("https://itunes.apple.com/lookup")) {
+      assert.equal(new URL(url).searchParams.get("id"), "1,9,2");
+      return Response.json({ results: [{ wrapperType: "artist", artistId: 9, artistName: "Fujii Kaze" }, { trackId: 1, artistId: 9, trackName: "Kirari", artistName: "Fujii Kaze" }] });
+    }
+    asked = JSON.parse(options.body);
+    return Response.json(asked.map((a) => ({ spotify_track_ids: a.artist_name === "Fujii Kaze" && a.track_name === "Kirari" ? ["bad id", id] : [] })));
+  });
+  assert.equal(songs[0].spotify, id);
+  assert.equal(songs[1].spotify, undefined);
+  assert.ok(asked.some((a) => a.track_name === "きらり" && a.artist_name === "藤井 風")); // without "(feat. X)"
+  assert.equal(SERVICES.Spotify({ spotify: id }), `https://open.spotify.com/track/${id}`);
+});
+
+test("accepts: the song Spotify was asked for, or another edition of it, but no ad and not the song before", () => {
+  const song = { spotify: "abc", before: "/com/spotify/track/old" }, report = (track, playing = true) => ({ track, playing });
+  assert.equal(accepts(song, report("/com/spotify/track/abc")), true);
+  assert.equal(accepts(song, report("/com/spotify/track/other-edition")), true);
+  assert.equal(accepts(song, report("/com/spotify/track/old")), false);
+  assert.equal(accepts(song, report("/com/spotify/track/abc", false)), false);
+  assert.equal(accepts(song, report("/com/spotify/ad/1")), false);
+  assert.equal(accepts({ ...song, as: "x" }, report("/com/spotify/track/abc")), false); // already playing
+  assert.equal(accepts({ key: "a.mp3" }, report("/com/spotify/track/abc")), false);
 });
 
 test("findLyrics: timed before plain, null when unknown", async () => {

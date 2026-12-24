@@ -6,7 +6,7 @@ export async function api(path, method = "GET", data) {
   try {
     res = await fetch(`/api/${path}`, {
       method,
-      ...(data instanceof FormData ? { body: data } : data && { body: JSON.stringify(data), headers: { "content-type": "application/json" } }),
+      ...(data instanceof FormData || data instanceof Blob ? { body: data } : data && { body: JSON.stringify(data), headers: { "content-type": "application/json" } }),
     });
   } catch {
     throw new Error("サーバーに接続できません。通信状況を確認してください");

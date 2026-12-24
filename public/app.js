@@ -96,7 +96,8 @@ player.addEventListener("track", () => {
 player.addEventListener("state", () => {
   document.body.classList.toggle("paused", player.paused);
   document.body.classList.toggle("idle", !player.shown);
-  document.body.classList.toggle("remote", Boolean(player.remote));
+  document.body.classList.toggle("remote", Boolean(player.remote ?? player.current?.spotify));
+  document.body.classList.toggle("foreign", !player.ours);
   $("seek").disabled = player.remote?.canSeek === false;
   $("mode").setAttribute("aria-pressed", player.repeat !== REPEAT.off);
   $("mode").classList.toggle("one", player.repeat === REPEAT.one);

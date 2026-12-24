@@ -1,9 +1,10 @@
 // Admin page: names, album order, pictures and artist profiles. Edits are laid over library.json, never written into it.
 import { renameArtist, splitArtists } from "./catalog.js";
 import { $, artUrl, cover, h, toast } from "./dom.js";
-import { objectUrl, player } from "./player.js";
+import { objectUrl } from "./player.js";
 import { api, attempt, store } from "./store.js";
-import { ask, button, cat, empty, link, loadCatalog, tabs } from "./views.js";
+import { ask, button, cat, empty, link, reload, removeTracks, tabs } from "./views.js";
+import { readTags } from "./tags.js";
 import { search as match } from "./wasm.js";
 import { lookUp } from "./wiki.js";
 
@@ -11,12 +12,6 @@ const COVER = [112, 512];
 const PHOTO = [400];
 
 // ---- Saving ------------------------------------------------------------
-
-async function reload() {
-  await loadCatalog();
-  if (player.current) player.emit("track"); // the bar and the sheet show the new names
-  dispatchEvent(new Event("hashchange"));
-}
 
 /** What to send for a field: null once it is back to what library.json says. */
 const differs = (track, field, value) => (value === track.orig[field] ? null : value);
@@ -161,7 +156,32 @@ const undoButton = (question, run) => button("元に戻す", null, async () => {
 const yearOf = (text) => (text.trim() ? Number(text) : null);
 const back = (tab, label) => h("p", null, h("a", { href: link("admin", tab) }, `← ${label}の一覧`));
 
+const remove = (tracks, what, tab) => attempt(async () => {
+  if (await removeTracks(tracks, what)) location.replace(link("admin", tab));
+});
+
+/** Page of a song that was taken out of the library. */
+function removedTrack(t) {
+  return [
+    back("tracks", "曲"),
+    h("h1", null, t.title),
+    h("p.hint", null, `${t.artist}。この曲は削除されていて、どの画面にも出ません。`),
+    h("div.actions", null,
+      button("元に戻す", null, () => attempt(() => saveTracks([{ key: t.key, patch: { removed: null } }])), { className: "btn main" }),
+      t.uploaded && button("ファイルごと完全に削除", null, async () => {
+        if (await ask(`「${t.title}」のファイルを完全に削除しますか？元に戻せません。`, "完全に削除")) attempt(async () => {
+          await api(`admin/songs?key=${encodeURIComponent(t.key)}`, "DELETE");
+          await reload();
+          location.replace(link("admin", "tracks"));
+          toast("完全に削除しました");
+        });
+      })),
+  ];
+}
+
 function editTrack(key) {
+  const gone = cat.removed.find((x) => x.key === key);
+  if (gone) return removedTrack(gone);
   const t = cat.byKey.get(key);
   if (!t) return null;
   const art = pictureField("ジャケット", t.art, t.orig.art, t.title, COVER);
@@ -182,6 +202,7 @@ function editTrack(key) {
     field("発売年", "year", t.year, { type: "number", min: 1000, max: 9999 })),
     h("p.hint", null, `ファイル: ${key}`),
     edited(t) && undoButton("この曲の変更をすべて元に戻しますか？", () => saveTracks(undoAll([t]))),
+    button("この曲を削除", null, () => remove([t], `「${t.title}」`, "tracks")),
   ];
 }
 
@@ -247,6 +268,7 @@ function editAlbum(name) {
       if (to !== a.name) history.replaceState(null, "", link("admin", "album", to));
       await saveTracks(undoAll(a.tracks), to !== a.name ? { kind: "album", from: a.name, to } : undefined);
     }),
+    button(`${a.tracks.length}曲すべてを削除`, null, () => remove(a.tracks, `「${a.name}」の${a.tracks.length}曲`, "albums")),
   ];
 }
 
@@ -295,15 +317,132 @@ async function editArtist(name) {
   ];
 }
 
+// ---- Adding songs ------------------------------------------------------
+
+const MAX = 100e6; // what Cloudflare accepts in one request
+const stem = (name) => name.replace(/\.[^.]+$/, "");
+const typeOf = (name) => name.split(".").pop().toLowerCase();
+
+/** Length in seconds; fails for files this browser cannot play. */
+const lengthOf = (src) => new Promise((resolve, reject) => {
+  const probe = new Audio();
+  probe.onloadedmetadata = () => (Number.isFinite(probe.duration) && probe.duration > 0 ? resolve(probe.duration) : probe.onerror());
+  probe.onerror = () => reject(new Error("このファイルは再生できない形式です"));
+  probe.src = src;
+});
+
+// Kept while other pages are open, so choosing files is not lost.
+const waiting = h("ol.adding");
+const drop = h("div.drop");
+const summary = h("p.hint", { role: "status" });
+const addAll = h("button.btn.main", null, "追加する");
+const adding = h("form.form", { hidden: true, onsubmit: (e) => { e.preventDefault(); send(); } }, waiting, summary, h("div.actions", null, addAll));
+const rows = new Map(); // li -> { file, tags, duration, url, key }
+let sending = false;
+
+function count() {
+  adding.hidden = !rows.size;
+  if (!sending) summary.textContent = `${rows.size}曲を追加します。`;
+}
+
+function discard(li) {
+  const { url, art } = rows.get(li);
+  for (const u of [url, art]) if (u) URL.revokeObjectURL(u);
+  rows.delete(li);
+  li.remove();
+  count();
+}
+
+async function choose(files) {
+  const lyrics = new Map([...files].filter((f) => typeOf(f.name) === "lrc").map((f) => [stem(f.name), f]));
+  for (const file of files) {
+    const type = typeOf(file.name);
+    if (type === "lrc") continue;
+    if (!["mp3", "m4a", "flac", "ogg", "opus", "wav"].includes(type)) {
+      toast(`「${file.name}」は追加できません。MP3、M4A、FLAC、OGG、WAVを選んでください`);
+      continue;
+    }
+    if (file.size > MAX) {
+      toast(`「${file.name}」は100MBを超えるため追加できません`);
+      continue;
+    }
+    const url = URL.createObjectURL(file);
+    const [tags, duration] = await Promise.all([readTags(file), lengthOf(url).catch((err) => (toast(`${file.name}: ${err.message}`), null))]);
+    if (!duration) {
+      URL.revokeObjectURL(url);
+      continue;
+    }
+    if (lyrics.has(stem(file.name))) tags.lrc = await lyrics.get(stem(file.name)).text();
+    const art = tags.picture && URL.createObjectURL(tags.picture);
+    const title = tags.title ?? stem(file.name);
+    const note = h("p.hint", { role: "status" });
+    const input = (label, name, value, required) => h("label", null, label, h("input", { name, value: value ?? "", required, maxLength: 300, autocomplete: "off" }));
+    const li = h("li", null, cover(art ?? cat.albums.get(tags.album)?.art, title, 112), h("div.fields", null,
+      input("曲名", "title", title, true), input("アーティスト", "artist", tags.artist), input("アルバム", "album", tags.album), note),
+    h("button.round", { type: "button", title: "追加しない", "aria-label": `${title}を追加しない`, onclick: () => sending || discard(li) }, "×"));
+    if (cat.tracks.some((t) => t.title === title && t.artist === tags.artist)) note.textContent = "同じ曲名とアーティストの曲がもうあります。";
+    else if (tags.lrc) note.textContent = "歌詞も追加します。";
+    rows.set(li, { file, tags, duration, url, art, type, note });
+    waiting.append(li);
+    count();
+  }
+}
+
+async function sendOne(li) {
+  const row = rows.get(li);
+  const v = Object.fromEntries([...li.querySelectorAll("input")].map((i) => [i.name, i.value.trim()]));
+  const { no, year, lrc, picture } = row.tags;
+  const album = v.album || "Unknown";
+  row.id ??= picture ? await upload(picture, COVER).catch(() => null) : null; // a cover that cannot be read is no reason to refuse the song
+  row.key ??= (await api(`admin/songs?type=${row.type}`, "PUT", row.file)).key; // kept, so trying again does not send it twice
+  await api("admin/songs", "POST", { key: row.key, duration: row.duration, title: v.title, artist: v.artist || "Unknown", album, no, year,
+    lrc: lrc?.slice(0, 200_000), art: row.id ?? cat.albums.get(album)?.art ?? undefined });
+}
+
+async function send() {
+  if (sending) return;
+  sending = addAll.disabled = true;
+  const all = [...rows.keys()];
+  let done = 0;
+  for (const [i, li] of all.entries()) {
+    summary.textContent = `送っています（${i + 1}/${all.length}）…`;
+    try {
+      await sendOne(li);
+      discard(li);
+      done++;
+    } catch (err) {
+      rows.get(li).note.textContent = `追加できませんでした。${err.message}`;
+    }
+  }
+  sending = addAll.disabled = false;
+  count();
+  if (done) await attempt(reload);
+  toast(done === all.length ? `${done}曲を追加しました` : `${done}曲を追加しました。${all.length - done}曲は追加できませんでした`);
+}
+
+const picker = h("input", { type: "file", multiple: true, accept: "audio/*,.mp3,.m4a,.flac,.ogg,.opus,.wav,.lrc", onchange: () => {
+  attempt(() => choose([...picker.files])).finally(() => (picker.value = "")); // the same file can be chosen again
+} });
+drop.append(h("p", null, "ここに曲のファイルをドロップ"), h("label.btn", null, "ファイルを選ぶ", picker),
+  h("p.hint", null, "MP3、M4A、FLAC、OGG、WAV。曲名やジャケットはファイルから読み取ります。同じ名前の .lrc を一緒に選ぶと歌詞も付きます。"));
+drop.ondragover = (e) => { e.preventDefault(); drop.classList.add("over"); };
+drop.ondragleave = () => drop.classList.remove("over");
+drop.ondrop = (e) => {
+  e.preventDefault();
+  drop.classList.remove("over");
+  attempt(() => choose([...e.dataTransfer.files]));
+};
+
 // ---- Lists -------------------------------------------------------------
 
 const untidy = (t) => !t.art || t.album === "Unknown" || t.artists.length === 0 || t.artists.includes("Unknown") || /\.(mp3|m4a|flac|wav)$/i.test(t.title);
 
 const LISTS = {
-  tracks: { label: "曲", editor: "track", items: () => cat.tracks,
+  tracks: { label: "曲", editor: "track", items: () => [...cat.tracks, ...cat.removed],
     text: (t) => `${t.title} ${t.artist} ${t.album}`, id: (t) => t.key, art: (t) => t.art, name: (t) => t.title,
     sub: (t) => `${t.artist}${t.album === "Unknown" ? "" : `、${t.album}`}`,
-    filters: { all: ["すべて", () => true], untidy: ["情報が足りない曲", untidy], edited: ["変更した曲", edited] } },
+    filters: { all: ["すべて", (t) => !t.removed], untidy: ["情報が足りない曲", (t) => !t.removed && untidy(t)], edited: ["変更した曲", (t) => !t.removed && edited(t)],
+      uploaded: ["追加した曲", (t) => !t.removed && t.uploaded], removed: ["削除した曲", (t) => t.removed] } },
   albums: { label: "アルバム", editor: "album", items: () => [...cat.albums.values()],
     text: (a) => `${a.name} ${a.artist}`, id: (a) => a.name, art: (a) => a.art, name: (a) => a.name, sub: (a) => `${a.artist}、${a.tracks.length}曲`,
     filters: { all: ["すべて", () => true], edited: ["変更したアルバム", (a) => a.tracks.some(edited)], noart: ["ジャケットなし", (a) => !a.art] } },
@@ -316,6 +455,8 @@ const kept = {}; // search text and filter of each list, for coming back from an
 export function admin(tab = "tracks", id) {
   if (!store.admin) return [empty("管理者だけが使えるページです。")];
   if (id !== undefined) return { track: editTrack, album: editAlbum, artist: editArtist }[tab]?.(id) ?? null;
+  const heading = [h("h1", null, "管理"), tabs([...Object.entries(LISTS).map(([k, l]) => [l.label, `#/admin/${k}`]), ["曲を追加", "#/admin/add"]], `#/admin/${tab}`)];
+  if (tab === "add") return [...heading, drop, adding];
   const list = LISTS[tab];
   if (!list) return null;
   const state = (kept[tab] ??= { query: "", filter: "all" });
@@ -328,8 +469,7 @@ export function admin(tab = "tracks", id) {
   };
   fill();
   return [
-    h("h1", null, "管理"),
-    tabs(Object.entries(LISTS).map(([k, l]) => [l.label, `#/admin/${k}`]), `#/admin/${tab}`),
+    ...heading,
     h("div.bar.form", null,
       h("input", { type: "search", value: state.query, placeholder: `${list.label}を探す`, "aria-label": `${list.label}を探す`, oninput: (e) => { state.query = e.target.value; fill(); } }),
       h("select", { "aria-label": "しぼり込み", onchange: (e) => { state.filter = e.target.value; fill(); } },
