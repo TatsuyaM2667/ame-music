@@ -11,6 +11,7 @@ let resume = false; // the song was playing when the video opened
 export function watch(t, from = [t]) {
   if ($("mv-view").hidden) resume = !audio.paused;
   audio.pause();
+  player.takeOver();
   list = from;
   track = t;
   player.media = video;

@@ -2,7 +2,9 @@ import { $, cover, h, icon, toast } from "./dom.js";
 import { buildCatalog, tally } from "./catalog.js";
 import { lookUp } from "./wiki.js";
 import { watch } from "./mv.js";
-import { player } from "./player.js";
+import { player, save, saved } from "./player.js";
+import { control, others } from "./remote.js";
+import { SERVICES, findSongs } from "./services.js";
 import { api, attempt, goToGithub, store } from "./store.js";
 import { fmtTime, search as match } from "./wasm.js";
 
@@ -164,6 +166,7 @@ async function home() {
         h("a.round.phone", { href: "#/account", "aria-label": "アカウント" }, icon("user")))),
     h("div.wall", null, fresh.map((a) => h("a", { href: link("album", a.name), "aria-label": `${a.name}（${a.artist}）` },
       cover(a.art, a.name, 512, "art"), h("span", { ariaHidden: "true" }, a.name)))),
+    elsewhere,
     h("div.cols", null,
       hot.length > 0 && section("今週よく聴かれている曲", trackList(hot, { lead: "both", note: (t) => `${plays.get(t.key)}回` }), "#/ranking/tracks/7/all"),
       recent.length > 0 && section("最近聴いた曲", trackList(recent, { note: () => "" }), "#/history/me")),
@@ -183,12 +186,55 @@ function mv() {
   return [h("h1", null, "MV"), grid(videos.map((t) => mvCard(t, videos)), "wide")];
 }
 
+// Songs outside the library: found here, played by the service the user picked.
+let service = saved("service", "Spotify");
+let asked = ""; // the text the list on screen belongs to
+const outside = h("section", { hidden: true });
+const jump = button("ほかのサービスの曲へ", null, () => outside.scrollIntoView(), { hidden: true, className: "btn jump" }); // our own matches can fill many screens
+let songs = [];
+
+function showOutside(message) {
+  const pick = h("select", { "aria-label": "開くサービス", onchange: (e) => { save("service", service = e.target.value); showOutside(); } },
+    Object.keys(SERVICES).map((name) => h("option", { value: name, selected: name === service }, `${name}で開く`)));
+  outside.replaceChildren(h("div.head", null, h("h2", null, "ほかのサービス"), pick),
+    message ? h("p.hint", null, message) : h("ol.tracks.outside", null, songs.map((s) => h("li.row", null,
+      h("a.hit", { href: SERVICES[service](s), target: "_blank", rel: "noreferrer", "aria-label": `${s.title}（${s.artist}）を${service}で開く` }, cover(s.art, s.title)),
+      h("span.txt", null, h("span.name", null, s.title), h("span.sub", null, s.artist)),
+      h("span.note", null, s.album), h("span.time", null, fmtTime(s.duration))))));
+}
+
+let typing = 0;
+function lookOutside(text) {
+  clearTimeout(typing);
+  jump.hidden = outside.hidden = text.length < 2;
+  if (outside.hidden || text === asked) return;
+  typing = setTimeout(async () => { // Apple allows about 20 searches a minute
+    asked = text;
+    const found = await findSongs(text).catch(() => null);
+    if (asked !== text) return;
+    songs = found ?? [];
+    showOutside(!found ? "検索できませんでした。少し待ってからやり直してください。" : !songs.length && "見つかりませんでした。");
+    if (!found) asked = "";
+  }, 600);
+}
+
+// Songs in other apps on this PC. One element for good, because it changes while the home page is open.
+const elsewhere = h("section", { hidden: true });
+player.addEventListener("others", () => {
+  elsewhere.hidden = !others.length;
+  elsewhere.replaceChildren(h("div.head", null, h("h2", null, "ほかのアプリの曲")), h("ol.tracks.outside", null, others.map((t) => h("li.row", null,
+    h("button.hit", { onclick: () => control(t), "aria-label": `${t.app}の「${t.title}」を${t.playing ? "一時停止" : "再生"}` }, cover(t.art, t.title)),
+    h("span.txt", null, h("span.name", null, t.title), h("span.sub", null, t.artist)),
+    h("span.note", null, t.app), h("span.time", null, t.playing ? "再生中" : "停止中")))));
+});
+
 let query = "";
 function search() {
   const results = h("div");
   const input = h("input.query", { type: "search", value: query, placeholder: "曲、アーティスト、アルバム", "aria-label": "検索" });
   const update = () => {
     query = input.value;
+    lookOutside(query.trim());
     if (!query.trim()) return results.replaceChildren(section("アーティストから探す", grid([...cat.artists.values()].filter((a) => a.image).map(artistCard))));
     const artists = match([...cat.artists.values()], (a) => a.name, query).slice(0, 12);
     const albums = match([...cat.albums.values()], (a) => `${a.name} ${a.artist}`, query).slice(0, 16);
@@ -204,7 +250,7 @@ function search() {
   input.oninput = update;
   update();
   queueMicrotask(() => matchMedia("(pointer: fine)").matches && input.focus());
-  return [input, results];
+  return [input, jump, results, outside];
 }
 
 const SORTS = {

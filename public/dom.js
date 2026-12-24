@@ -45,7 +45,8 @@ export function toast(message) {
   hideToast = setTimeout(() => $("toast").classList.remove("show"), 3000);
 }
 
-const artUrl = (art, size) => `/art/${art}-${size}.jpg`;
+// Songs from other services bring the address of their cover instead of an id.
+const artUrl = (art, size) => (/^(https?|data):/.test(art) ? art : `/art/${art}-${size}.jpg`);
 export { artUrl };
 
 /** Cover image, or a tile in the title's own colour when there is none. */

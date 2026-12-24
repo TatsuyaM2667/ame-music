@@ -2,6 +2,7 @@
 //! WebKit announces the playing song to the desktop (MPRIS), so media keys and panels work.
 
 const std = @import("std");
+const mpris = @import("mpris.zig");
 
 const app_id = "io.github.tatsuyam2667.AmeMusic";
 const site = "https://ame-music.pages.dev/";
@@ -47,6 +48,10 @@ extern fn webkit_website_policies_new_with_policies(first: Str, ...) Ptr;
 extern fn webkit_user_script_new(source: Str, frames: c_int, time: c_int, allow: Opt, block: Opt) Ptr;
 extern fn webkit_user_script_unref(s: Ptr) void;
 extern fn webkit_user_content_manager_add_script(m: Ptr, script: Ptr) void;
+extern fn webkit_user_content_manager_register_script_message_handler(m: Ptr, name: Str, world: ?Str) c_int;
+extern fn jsc_value_to_string(v: Ptr) [*:0]u8;
+extern fn webkit_web_view_evaluate_javascript(v: Ptr, script: Str, len: isize, world: ?Str, source: ?Str, cancel: Opt, done: Opt, data: Opt) void;
+extern fn webkit_web_view_get_uri(v: Ptr) ?Str;
 extern fn webkit_web_view_get_user_content_manager(v: Ptr) Ptr;
 extern fn webkit_web_view_get_type() usize;
 extern fn webkit_web_view_set_background_color(v: Ptr, color: *const [4]f32) void;
@@ -87,6 +92,26 @@ fn host(uri: []const u8) ?[]const u8 {
 fn staysInside(uri: []const u8, own: []const u8) bool {
     const to = host(uri) orelse return true;
     return std.mem.eql(u8, to, host(own) orelse "") or std.mem.eql(u8, to, "github.com");
+}
+
+var page: Ptr = undefined; // the one web view
+
+/// GitHub's login opens in the same window, but only the site itself may see and control other players.
+fn showsSite() bool {
+    const uri = webkit_web_view_get_uri(page) orelse return false;
+    const now = host(std.mem.span(uri)) orelse return false;
+    return std.mem.eql(u8, now, host(std.mem.span(home())) orelse "");
+}
+
+fn runInPage(script: [:0]const u8) void {
+    if (showsSite()) webkit_web_view_evaluate_javascript(page, script, -1, null, null, null, null, null);
+}
+
+fn onMessage(_: Ptr, value: Ptr, _: Opt) callconv(.c) void {
+    if (!showsSite()) return;
+    const message = jsc_value_to_string(value);
+    defer g_free(message);
+    mpris.onMessage(std.mem.span(message));
 }
 
 fn onDecidePolicy(_: Ptr, decision: Ptr, kind: c_int, window: Opt) callconv(.c) c_int {
@@ -150,8 +175,13 @@ fn onActivate(app: Ptr, _: Opt) callconv(.c) void {
     const view = g_object_new(webkit_web_view_get_type(), "network-session", session, "website-policies", policies, none);
     // View transitions crash WebKitGTK 2.54.5. Without them the page uses its own animation.
     const script = webkit_user_script_new("delete Document.prototype.startViewTransition", 1, 0, null, null); // top frame, before the page's scripts
-    webkit_user_content_manager_add_script(webkit_web_view_get_user_content_manager(view), script);
+    const content = webkit_web_view_get_user_content_manager(view);
+    webkit_user_content_manager_add_script(content, script);
     webkit_user_script_unref(script);
+    page = view;
+    connect(content, "script-message-received::ame", &onMessage, null);
+    _ = webkit_user_content_manager_register_script_message_handler(content, "ame", null);
+    mpris.start(&runInPage);
     var color: [4]f32 = undefined;
     _ = gdk_rgba_parse(&color, "#212327"); // no white flash before the page is drawn
     webkit_web_view_set_background_color(view, &color);
@@ -185,6 +215,10 @@ fn start(argc: c_int, argv: Opt) callconv(.c) c_int {
 
 fn onStartup(_: Ptr, _: Opt) callconv(.c) void {
     gtk_window_set_default_icon_name(app_id);
+}
+
+test {
+    _ = mpris;
 }
 
 test "only the site and GitHub's login stay in the window" {

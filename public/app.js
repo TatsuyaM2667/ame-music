@@ -5,6 +5,7 @@ import { closeNowPlaying } from "./nowplaying.js";
 import { closeMv } from "./mv.js";
 import { audio, player, setVolume } from "./player.js";
 import { api, attempt, goToGithub, signIn, store } from "./store.js";
+import "./remote.js";
 import { loadCatalog, markPlaying, views } from "./views.js";
 import { REPEAT, fmtTime } from "./wasm.js";
 
@@ -79,50 +80,55 @@ $("volume").value = audio.volume;
 $("volume").oninput = (e) => setVolume(Number(e.target.value));
 
 player.addEventListener("track", () => {
-  const t = player.current;
+  const t = player.shown ?? { title: "曲を選んでください", artist: "" };
   $("title").textContent = t.title;
-  $("artist").textContent = t.artist;
-  const art = cover(t.art, t.title);
+  $("artist").replaceChildren(t.artist, ...(t.app ? [h("span.from", null, t.app)] : []));
+  const art = cover(t.art, player.shown ? t.title : " ");
   art.id = "art";
   $("art").replaceWith(art);
   $("like").setAttribute("data-like", `track:${t.key}`);
   $("like").setAttribute("aria-pressed", store.liked("track", t.key));
-  document.title = `${t.title} / ${t.artist}`;
+  document.title = player.shown ? `${t.title} / ${t.artist}` : "AME Music";
+  showProgress();
   markPlaying();
 });
 
 player.addEventListener("state", () => {
-  document.body.classList.toggle("paused", audio.paused);
-  document.body.classList.toggle("idle", !player.current);
+  document.body.classList.toggle("paused", player.paused);
+  document.body.classList.toggle("idle", !player.shown);
+  document.body.classList.toggle("remote", Boolean(player.remote));
+  $("seek").disabled = player.remote?.canSeek === false;
   $("mode").setAttribute("aria-pressed", player.repeat !== REPEAT.off);
   $("mode").classList.toggle("one", player.repeat === REPEAT.one);
   $("mode").title = ["リピートなし", "全曲リピート", "1曲リピート"][player.repeat];
   $("shuffle").setAttribute("aria-pressed", player.shuffle);
   if (parts()[0] === "queue") render();
-  const name = audio.paused ? "play" : "pause";
+  const name = player.paused ? "play" : "pause";
   if ($("play").firstElementChild?.classList.contains(name)) return; // replacing the icon replays its pop animation
   $("play").replaceChildren(icon(name));
 });
 
-const showProgress = () => $("seek").style.setProperty("--done", `${(audio.currentTime / audio.duration) * 100 || 0}%`);
-audio.addEventListener("loadedmetadata", () => {
-  $("seek").max = audio.duration;
-  $("dur").textContent = fmtTime(audio.duration);
-});
-audio.addEventListener("timeupdate", () => {
-  $("cur").textContent = fmtTime(audio.currentTime);
-  if (!$("seek").matches(":active")) $("seek").value = audio.currentTime;
-  showProgress();
-});
+const showDone = () => $("seek").style.setProperty("--done", `${($("seek").value / player.duration) * 100 || 0}%`);
+function showProgress() {
+  $("dur").textContent = fmtTime(player.duration);
+  $("cur").textContent = fmtTime(player.time);
+  if ($("seek").matches(":active")) return;
+  $("seek").max = player.duration;
+  $("seek").value = player.time;
+  showDone();
+}
+for (const type of ["loadedmetadata", "timeupdate"]) audio.addEventListener(type, showProgress);
+setInterval(() => player.remote && showProgress(), 500); // other apps report changes, not the passing time
 audio.addEventListener("error", async () => {
   if (!player.current) return;
   // <audio> hides the reason; an expired session is the one the user can fix.
   await api("me").then(() => toast(`「${player.current?.title}」を再生できませんでした`), (err) => toast(err.message));
 });
 $("seek").oninput = (e) => {
-  audio.currentTime = Number(e.target.value);
-  showProgress();
+  if (!player.remote) audio.currentTime = Number(e.target.value);
+  showDone();
 };
+$("seek").onchange = (e) => player.remote?.seek(Number(e.target.value)); // once per drag: each one is a message to the other app
 
 addEventListener("keydown", (e) => {
   if (!ready || e.ctrlKey || e.metaKey || e.altKey || e.target.closest("input, select, dialog, [popover]")) return;
@@ -134,8 +140,8 @@ addEventListener("keydown", (e) => {
     p: () => player.previous(),
     l: () => $("lyrics-btn").click(),
     v: () => $("np-view").hidden || $("viz-btn").click(),
-    ArrowRight: () => (player.media.currentTime += 5),
-    ArrowLeft: () => (player.media.currentTime -= 5),
+    ArrowRight: () => player.seek((player.remote ?? { time: player.media.currentTime }).time + 5),
+    ArrowLeft: () => player.seek((player.remote ?? { time: player.media.currentTime }).time - 5),
     Escape: () => ($("mv-view").hidden ? closeNowPlaying() : closeMv()),
   }[e.key];
   if (run && run() !== false) e.preventDefault();

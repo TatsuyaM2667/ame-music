@@ -12,7 +12,7 @@ export const save = (key, value) => {
   try { localStorage.setItem(key, JSON.stringify(value)); } catch { /* private window: settings just reset */ }
 };
 
-/** Emits "track" when the song changes and "state" when play, pause, modes or the queue change. */
+/** Emits "track" when the shown song changes and "state" when play, pause, modes or the queue change. */
 class Player extends EventTarget {
   source = []; // the list as shown, in order
   queue = [];  // play order
@@ -20,9 +20,37 @@ class Player extends EventTarget {
   media = audio; // what the media keys control: the video while one is open, see mv.js
   repeat = saved("repeat", REPEAT.all);
   shuffle = saved("shuffle", false);
+  remote = null; // a song in another app while that one is in charge, see remote.js
 
   get current() {
     return this.queue[this.pos];
+  }
+
+  // What the bar and the now-playing screen show: the other app's song, or our own.
+  get shown() {
+    return this.remote ?? this.current;
+  }
+  get paused() {
+    return this.remote ? !this.remote.playing : audio.paused;
+  }
+  get time() {
+    return this.remote ? this.remote.time : audio.currentTime;
+  }
+  get duration() {
+    return (this.remote ? this.remote.duration : audio.duration) || 0;
+  }
+
+  seek(time) {
+    if (this.remote) this.remote.seek(Math.max(0, time));
+    else this.media.currentTime = time;
+  }
+
+  /** Our own sound starts: the other app pauses and leaves the bar. */
+  takeOver() {
+    if (!this.remote) return;
+    if (this.remote.playing) this.remote.send("Pause");
+    this.remote = null;
+    this.emit("track");
   }
 
   emit(type) {
@@ -51,6 +79,8 @@ class Player extends EventTarget {
   }
 
   start() {
+    if (this.remote?.playing) this.remote.send("Pause");
+    this.remote = null;
     audio.src = objectUrl(this.current.key);
     audio.play().catch(() => {}); // autoplay can be blocked; the user presses play
     this.emit("track");
@@ -64,6 +94,7 @@ class Player extends EventTarget {
 
   /** `ended`: the song ran out by itself, so "repeat one" applies; the next button always moves on. */
   next(ended = false) {
+    if (this.remote) return this.remote.send("Next");
     if (!this.queue.length) return;
     const mode = !ended && this.repeat === REPEAT.one ? REPEAT.all : this.repeat;
     const pos = nextIndex(this.pos, this.queue.length, mode);
@@ -72,12 +103,14 @@ class Player extends EventTarget {
   }
 
   previous() {
+    if (this.remote) return this.remote.send("Previous");
     if (!this.queue.length) return;
     if (audio.currentTime > 3) audio.currentTime = 0;
     else this.jump(prevIndex(this.pos, this.queue.length));
   }
 
   toggle() {
+    if (this.remote) return this.remote.send("PlayPause");
     if (!this.media.currentSrc || (this.media === audio && !this.current)) return;
     this.media.paused ? this.media.play().catch(() => {}) : this.media.pause();
   }
@@ -146,7 +179,10 @@ export function setVolume(v) {
   save("volume", v);
 }
 
-audio.addEventListener("play", () => player.emit("state"));
+audio.addEventListener("play", () => {
+  player.takeOver();
+  player.emit("state");
+});
 audio.addEventListener("pause", () => player.emit("state"));
 audio.addEventListener("ended", () => player.next(true));
 countPlays(audio, () => player.current?.key);
@@ -180,7 +216,7 @@ export function reportState(el) {
 }
 
 reportState(audio);
-player.addEventListener("track", () => announce(player.current));
+player.addEventListener("track", () => announce(player.current ?? null));
 if (media) {
   // No seekbackward/seekforward: iOS would show them instead of previous/next.
   media.setActionHandler("play", () => player.media.play());

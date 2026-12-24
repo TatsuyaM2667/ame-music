@@ -3,6 +3,7 @@ import { $, artUrl, cover } from "./dom.js";
 import { activeTime, parseLrc } from "./lyrics.js";
 import { watch } from "./mv.js";
 import { audio, objectUrl, player } from "./player.js";
+import { findLyrics } from "./services.js";
 import { runVisualizer } from "./visualizer.js";
 import { dominantHue } from "./wasm.js";
 
@@ -28,7 +29,7 @@ async function showBigArt(t) {
   img.alt = "";
   img.src = artUrl(t.art, 512);
   await img.decode().catch(() => {}); // keep the old cover up until the new one can be drawn
-  if (player.current !== t) return;
+  if (player.shown !== t) return;
   fadeOver(box, img, 500);
 }
 
@@ -65,9 +66,10 @@ async function showBackdrop(t) {
   layer.className = "layer";
   if (t.art) {
     const img = new Image();
+    img.crossOrigin = "anonymous"; // covers of other services: without it their pixels cannot be read
     img.src = artUrl(t.art, 112);
     const ok = await img.decode().then(() => true, () => false);
-    if (player.current !== t) return;
+    if (player.shown !== t) return;
     if (ok) tint(img);
     if (ok) layer.append(blurred(img, false), blurred(img, true), blurred(img, true));
   }
@@ -81,6 +83,12 @@ let sungTime = null;     // time stamp of the highlighted line
 let lyricsTrack = null;  // drops responses that arrive after the track changed
 let browsing = 0;        // timer id while the user scrolls by hand; auto-scroll waits for it
 
+async function libraryLyrics(t) {
+  const res = await fetch(objectUrl(t.lrc));
+  if (!res.ok) throw new Error(`lyrics ${res.status}`);
+  return res.text();
+}
+
 async function loadLyrics(t) {
   lyricsTrack = t;
   lyrics = [];
@@ -89,12 +97,11 @@ async function loadLyrics(t) {
   $("lyrics").replaceChildren();
   $("lyrics").scrollTop = 0;
   $("np-view").classList.toggle("has-lyrics", Boolean(t.lrc));
-  if (!t.lrc) return;
+  if (!t.lrc && !player.remote) return;
   try {
-    const res = await fetch(objectUrl(t.lrc));
-    if (!res.ok) throw new Error(`lyrics ${res.status}`);
-    const { synced, lines } = parseLrc(await res.text());
+    const { synced, lines } = parseLrc(t.lrc ? await libraryLyrics(t) : await findLyrics(t) ?? "");
     if (lyricsTrack !== t) return;
+    $("np-view").classList.add("has-lyrics");
     if (!lines.length) return $("np-view").classList.remove("has-lyrics");
     for (const line of lines) {
       line.el = document.createElement(line.end ? "div" : synced ? "button" : "p");
@@ -104,7 +111,7 @@ async function loadLyrics(t) {
         line.el.append(...[0, 1, 2].map(() => document.createElement("i")));
       } else if (synced) line.el.onclick = () => {
         stopBrowsing();
-        audio.currentTime = line.time;
+        player.seek(line.time);
         syncLyrics();
       };
     }
@@ -120,7 +127,7 @@ async function loadLyrics(t) {
 
 function syncLyrics() {
   // timeupdate fires about every 250 ms, so look slightly ahead to avoid lagging the voice.
-  const now = audio.currentTime + 0.15;
+  const now = player.time + 0.15;
   const time = activeTime(lyrics, now);
   const rest = lyrics.find((l) => l.end && l.time === time);
   if (rest) rest.el.style.setProperty("--progress", (now - rest.time) / (rest.end - rest.time));
@@ -182,7 +189,7 @@ $("lyrics").onwheel = $("lyrics").ontouchmove = () => {
 // ---- Opening and closing -----------------------------------------------
 
 export function toggleNowPlaying() {
-  if (!player.current && $("np-view").hidden) return;
+  if (!player.shown && $("np-view").hidden) return;
   const toggle = () => {
     const view = $("np-view");
     view.hidden = !view.hidden;
@@ -235,13 +242,15 @@ $("np-close").onclick = () => {
 export const closeNowPlaying = () => $("np-view").hidden || toggleNowPlaying();
 
 audio.addEventListener("timeupdate", syncLyrics);
+setInterval(() => player.remote && syncLyrics(), 250);
 player.addEventListener("track", () => {
-  const t = player.current;
+  const t = player.shown;
+  if (!t) return closeNowPlaying();
   showBigArt(t);
   showBackdrop(t);
   $("big-title").textContent = t.title;
   $("big-mv").hidden = !t.mv;
-  $("big-artist").textContent = t.album && t.album !== "Unknown" ? `${t.artist}\n${t.album}` : t.artist;
+  $("big-artist").textContent = [t.artist, t.album !== "Unknown" && t.album, t.app && `${t.app}で再生`].filter(Boolean).join("\n");
   motion($("big-title").parentElement, { opacity: [0, 1], transform: ["translateY(12px)", "none"] }, { duration: 500 });
   loadLyrics(t);
 });

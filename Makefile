@@ -20,7 +20,7 @@ SHARE = $(DESTDIR)$(PREFIX)/share
 
 app: build/ame-music
 
-build/ame-music: native/main.zig
+build/ame-music: native/main.zig native/mpris.zig
 	mkdir -p build
 	$(ZIG) build-obj native/main.zig -O ReleaseSafe -fPIC -fstrip -fno-stack-check -femit-bin=build/ame-music.o
 	$(CC) build/ame-music.o -o $@ `pkg-config --libs webkitgtk-6.0`
