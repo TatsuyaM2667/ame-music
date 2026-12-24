@@ -90,7 +90,7 @@ fn host(uri: []const u8) ?[]const u8 {
 
 /// The window shows the site and GitHub's login. Every other page belongs in the browser.
 fn staysInside(uri: []const u8, own: []const u8) bool {
-    const to = host(uri) orelse return true;
+    const to = host(uri) orelse return !std.mem.startsWith(u8, uri, "spotify:");
     return std.mem.eql(u8, to, host(own) orelse "") or std.mem.eql(u8, to, "github.com");
 }
 
@@ -228,5 +228,6 @@ test "only the site and GitHub's login stay in the window" {
         "https://ja.wikipedia.org/wiki/x",       "https://ame-music.pages.dev.example.com/", "https://github.com@example.com/",
         "https://example.com/?ame-music.pages.dev", "http://localhost:1/",                      "https://example.com\\@github.com/",
     }) |uri| try t.expect(!staysInside(uri, site));
+    try t.expect(!staysInside("spotify:search:a%20b", site));
     try t.expect(staysInside("http://localhost:8788/api", "http://localhost:8788/"));
 }
