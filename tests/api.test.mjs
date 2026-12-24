@@ -19,6 +19,7 @@ import * as playlists from "../functions/api/playlists/[[id]].js";
 import * as months from "../functions/api/months.js";
 import * as plays from "../functions/api/plays.js";
 import * as ranking from "../functions/api/ranking.js";
+import * as songs from "../functions/api/songs.js";
 import { stretch } from "../public/store.js";
 import { resetSql } from "../scripts/reset_password.mjs";
 
@@ -46,7 +47,7 @@ async function call(method, path, { body, cookie, origin = "https://x" } = {}) {
   const [, , head, tail] = url.pathname.split("/");
   const [mod, params] = {
     auth: tail === "github" ? [github, {}] : [auth, { action: tail }], me: [me, {}], likes: [likes, {}], plays: [plays, {}], ranking: [ranking, {}],
-    edits: [edits, {}], months: [months, {}], admin: [{ artist: adminArtist, images: adminImages, songs: adminSongs, tracks: adminTracks }[tail], {}],
+    edits: [edits, {}], months: [months, {}], songs: [songs, {}], admin: [{ artist: adminArtist, images: adminImages, songs: adminSongs, tracks: adminTracks }[tail], {}],
     playlists: [playlists, { id: tail && [tail] }],
   }[head] ?? [media, {}];
   const request = new Request(url, { method, body: body instanceof FormData || body instanceof Blob ? body : body && JSON.stringify(body), headers: { origin, ...(cookie && { cookie }) } });
@@ -296,4 +297,18 @@ test("months: each member's own most played songs, by the date in Japan", async 
   const { data } = await call("GET", "/api/months", { cookie });
   assert.deepEqual(data.slice(0, 3), [{ month: "2026-12", key: "c", n: 2 }, { month: "2026-12", key: "b", n: 1 }, { month: "2026-11", key: "a", n: 1 }]);
   assert.equal(data.length, 53); // 50 a month at most
+});
+
+test("songs from Spotify: any member can have one remembered, but only with plain names and Apple's covers", async () => {
+  const cookie = await join("aa");
+  const song = { spotify: "7ovUcF5uHTBRzUpB6ZOmvt", title: "T", artist: "A", album: "", duration: 213, art: "https://is1-ssl.mzstatic.com/image/thumb/a/512x512bb.jpg" };
+  const send = (change) => call("POST", "/api/songs", { cookie, body: { ...song, ...change } });
+  for (const bad of [{ spotify: "../x" }, { spotify: undefined }, { title: " " }, { artist: 1 }, { duration: "1" }, { art: "https://evil.example/a.jpg" }, { art: "javascript:1" }, { album: "x".repeat(301) }]) {
+    assert.equal((await send(bad)).status, 400, JSON.stringify(bad));
+  }
+  assert.equal((await send({})).status, 200);
+  assert.equal((await send({ title: "other", art: null })).status, 200); // the first names stay
+  const [kept, ...more] = (await call("GET", "/api/edits", { cookie })).data.songs;
+  assert.equal(more.length, 0);
+  assert.deepEqual({ ...kept, added: 0 }, { key: "spotify:7ovUcF5uHTBRzUpB6ZOmvt", ...song, added: 0 });
 });

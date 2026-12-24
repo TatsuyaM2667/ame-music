@@ -15,7 +15,7 @@ const group = (map, key, make) => map.get(key) ?? map.set(key, make()).get(key);
 export function buildCatalog({ tracks: files, artists: images = {} }, edits = { tracks: {}, artists: {}, songs: [] }) {
   const known = new Set(files.map((t) => t.key));
   const uploaded = new Set(edits.songs?.map((s) => s.key));
-  files.push(...(edits.songs ?? []).filter((s) => !known.has(s.key)).map((s) => ({ ...s, uploaded: true })));
+  files.push(...(edits.songs ?? []).filter((s) => !known.has(s.key)).map((s) => ({ ...s, [s.spotify ? "kept" : "uploaded"]: true })));
   const tracks = [];
   const removed = [];
   const byKey = new Map();
@@ -27,6 +27,10 @@ export function buildCatalog({ tracks: files, artists: images = {} }, edits = { 
     t.orig ??= { title: t.title, artist: t.artist, album: t.album, art: t.art, no: t.no, year: t.year, removed: undefined };
     Object.assign(t, t.orig, edits.tracks[t.key]);
     t.artists = splitArtists(t.artist);
+    if (t.spotify) { // known for likes, playlists and history, but not one of our files
+      byKey.set(t.key, t);
+      continue;
+    }
     if (t.removed) {
       removed.push(t);
       continue;
@@ -58,6 +62,19 @@ export function buildCatalog({ tracks: files, artists: images = {} }, edits = { 
     album.artist = names.size === 1 ? album.tracks[0].artist : owner ?? "さまざまなアーティスト";
   }
   return { tracks, removed, byKey, albums, artists, photos: images };
+}
+
+const fold = (text) => text.normalize("NFKC").toLowerCase().replace(/\s/g, "");
+
+/** The found songs that are not in the library yet, each once: services list a song again for every album it is on. */
+export function unowned(found, tracks) {
+  const names = (t) => t.artists.map((a) => fold(`${a}\0${t.title}`));
+  const seen = new Set(tracks.flatMap(names));
+  return found.filter((s) => {
+    if (names(s).some((n) => seen.has(n))) return false;
+    for (const n of names(s)) seen.add(n);
+    return true;
+  });
 }
 
 /** Sums per-track counts [{ key, n }] by whatever names `namesOf` gives a track, highest first. */

@@ -75,14 +75,14 @@ $("queue").onclick = () => {
   location.hash = "#/queue";
 };
 $("like").append(icon("heart"));
-$("like").onclick = () => player.current && attempt(() => store.toggleLike("track", player.current.key));
+$("like").onclick = () => player.current && attempt(() => store.toggleLike("track", player.current.key, player.current));
 $("volume").value = audio.volume;
 $("volume").oninput = (e) => setVolume(Number(e.target.value));
 
 player.addEventListener("track", () => {
   const t = player.shown ?? { title: "曲を選んでください", artist: "" };
   $("title").textContent = t.title;
-  $("artist").replaceChildren(t.artist, ...(t.app ? [h("span.from", null, t.app)] : []));
+  $("artist").replaceChildren(t.artist, ...(t.app || t.spotify ? [h("span.from", null, t.app ?? "Spotify")] : []));
   const art = cover(t.art, player.shown ? t.title : " ");
   art.id = "art";
   $("art").replaceWith(art);

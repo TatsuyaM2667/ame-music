@@ -1,10 +1,10 @@
 // Songs playing in other apps on this PC (Spotify, a browser tab). Only the desktop app can see them:
 // native/mpris.zig reports them as "ame-players" events and carries out the commands sent back.
 import { toast } from "./dom.js";
-import { player } from "./player.js";
+import { bridge, player } from "./player.js";
 import { serviceOf } from "./services.js";
+import { api, store } from "./store.js";
 
-const bridge = globalThis.webkit?.messageHandlers?.ame;
 const now = () => performance.now() / 1000;
 
 /** A song in another app. It has the fields of a library track that the bar and the now-playing screen use. */
@@ -62,13 +62,13 @@ function show(track) {
 // ---- Songs of our queue that Spotify plays for us ------------------------
 
 const SPOTIFY = "org.mpris.MediaPlayer2.spotify";
-export const inApp = Boolean(bridge);
 const spotify = () => others.find((t) => t.id === SPOTIFY);
+const isAd = (report) => Boolean(report?.track.includes("/ad/")); // Spotify's free plan
 const order = (command, value) => bridge.postMessage(`${SPOTIFY} ${command} 0 ${value}`);
 
 /** Whether Spotify's report is about the song it was asked for. It may play another edition, with another id. */
 export function accepts(song, report) {
-  if (!song?.spotify || song.as || !report?.playing || report.track.includes("/ad/")) return false;
+  if (!song?.spotify || song.as || !report?.playing || isAd(report)) return false;
   return report.track.includes(song.spotify) || (song.before !== undefined && report.track !== song.before);
 }
 
@@ -77,10 +77,17 @@ player.addEventListener("order", async () => {
   const song = player.current;
   song.as = null;
   song.before = spotify()?.track ?? "";
-  for (let i = 0; i < 10; i++) {
-    if (i > 0 && spotify()?.track.includes(song.spotify)) order("Play", "/");
-    else order("OpenUri", `spotify:track:${song.spotify}`);
-    if (i === 1) toast("Spotifyの準備を待っています");
+  let told = false;
+  for (let i = 0; i < 10;) {
+    if (isAd(spotify()) && spotify().playing) {
+      if (!told) toast("Spotifyの広告のあとに再生します");
+      told = true;
+    } else {
+      if (i > 0 && spotify()?.track.includes(song.spotify)) order("Play", "/");
+      else order("OpenUri", `spotify:track:${song.spotify}`);
+      if (i === 1) toast("Spotifyの準備を待っています");
+      i++;
+    }
     await new Promise((done) => setTimeout(done, 3000));
     if (player.current !== song || song.as) return;
   }
@@ -89,9 +96,14 @@ player.addEventListener("order", async () => {
 
 const left = () => player.remote.duration - player.remote.time;
 
-// Moves on just before the end, or Spotify would start a song of its own choice.
 setInterval(() => {
-  if (player.remote?.playing && player.ours && player.remote.duration && left() < 0.7) player.next(true);
+  if (!player.remote?.playing || !player.ours) return;
+  const song = player.current, enough = Math.min(30, (player.remote.duration || 60) / 2);
+  if (song.heard < enough && (song.heard += .2) >= enough) { // counts like our own songs, see countPlays
+    store.keep(song).then(() => api("plays", "POST", { key: song.key })).catch(() => {});
+  }
+  // Moves on just before the end, or Spotify would start a song of its own choice.
+  if (player.remote.duration && left() < 0.7) player.next(true);
 }, 200);
 
 addEventListener("ame-players", ({ detail }) => {

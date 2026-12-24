@@ -36,7 +36,8 @@ test("matchSpotify: asks with the names of the US store too, and leaves unknown 
     return Response.json(asked.map((a) => ({ spotify_track_ids: a.artist_name === "Fujii Kaze" && a.track_name === "Kirari" ? ["bad id", id] : [] })));
   });
   assert.equal(songs[0].spotify, id);
-  assert.equal(songs[1].spotify, undefined);
+  assert.equal(songs[0].key, `spotify:${id}`);
+  assert.equal(songs[1].spotify ?? songs[1].key, undefined);
   assert.ok(asked.some((a) => a.track_name === "きらり" && a.artist_name === "藤井 風")); // without "(feat. X)"
   assert.equal(SERVICES.Spotify({ spotify: id }), `https://open.spotify.com/track/${id}`);
 });

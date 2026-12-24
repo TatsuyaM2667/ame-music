@@ -1,8 +1,11 @@
 import { $, artUrl } from "./dom.js";
+import { SERVICES } from "./services.js";
 import { api } from "./store.js";
 import { REPEAT, nextIndex, prevIndex, shuffled } from "./wasm.js";
 
 export const audio = $("audio");
+export const bridge = globalThis.webkit?.messageHandlers?.ame; // to the desktop app, which can reach Spotify
+const playable = (list) => (bridge ? list : list.filter((t) => !t.spotify));
 export const objectUrl = (key) => `/api/audio?key=${encodeURIComponent(key)}`; // serves any R2 object, lyrics too
 
 export const saved = (key, fallback) => {
@@ -26,9 +29,9 @@ class Player extends EventTarget {
     return this.queue[this.pos];
   }
 
-  // What the bar and the now-playing screen show: the other app's song, or our own.
+  // What the bar and the now-playing screen show: another app's song, or one of our queue, whoever plays it.
   get shown() {
-    return this.remote ?? this.current;
+    return this.ours ? this.current : this.remote;
   }
   get paused() {
     return this.remote ? !this.remote.playing : audio.paused;
@@ -64,6 +67,8 @@ class Player extends EventTarget {
 
   /** Plays `list` from `track`, or from the start (a random start when shuffling). */
   play(list, track) {
+    if (track?.spotify && !bridge) return void open(SERVICES.Spotify(track), "_blank", "noreferrer");
+    list = playable(list);
     if (!list.length) return;
     this.source = [...list];
     this.queue = this.order(track);
@@ -93,6 +98,7 @@ class Player extends EventTarget {
   start() {
     const { current, remote } = this;
     if (current.spotify) {
+      current.heard = 0;
       if (remote && remote.track === current.as) { // the same song again
         remote.seek(0);
         return remote.send("Play");
@@ -144,6 +150,7 @@ class Player extends EventTarget {
 
   /** Adds tracks right after the current one, or at the end. Starts playing when nothing was. */
   enqueue(tracks, next) {
+    tracks = playable(tracks);
     if (!this.current) return this.play(tracks);
     this.queue.splice(next ? this.pos + 1 : this.queue.length, 0, ...tracks);
     this.source.push(...tracks);
@@ -243,7 +250,7 @@ export function reportState(el) {
 }
 
 reportState(audio);
-player.addEventListener("track", () => announce(player.current?.key ? player.current : null)); // Spotify announces its own
+player.addEventListener("track", () => announce(player.current?.spotify ? null : player.current ?? null)); // Spotify announces its own
 if (media) {
   // No seekbackward/seekforward: iOS would show them instead of previous/next.
   media.setActionHandler("play", () => player.media.play());

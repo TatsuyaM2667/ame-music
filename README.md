@@ -16,6 +16,7 @@ https://ame-music.pages.dev/ （ログインが必要。アカウントの作成
 - 再生履歴とランキング。履歴を他のメンバーに見せるかは各自で選べる
 - 名前とパスワード、または GitHub でログイン
 - 好きなアーティストや曲に近い曲が続くステーションと、月ごとのプレイリスト（よく聴いた曲、追加した曲）
+- デスクトップアプリでは、Spotify の曲も自分の曲と同じ一覧で検索、再生、保存できる（音は Spotify のアプリから出る）
 - ほかのサービスの曲も検索し、Spotify、Apple Music、YouTube Music、YouTube、SoundCloud で開ける
 - Linux 用のデスクトップアプリ。Spotify やブラウザで再生中の曲も、同じ画面で表示・操作できる
 
@@ -82,7 +83,7 @@ make uninstall-app
 
 Spotify やブラウザ（Apple Music、YouTube Music など）で再生を始めると、AME Music の再生バーに曲名とジャケットが出て、帯の色も変わります。一時停止、曲送り、再生位置の変更ができ、歌詞があれば再生に合わせて流れます。同時に鳴るのは 1 つだけで、片方を再生するともう片方は止まります。
 
-Spotify の Linux アプリ（`flatpak install --user flathub com.spotify.Client`）を入れてログインしておくと、検索の「ほかのサービス」で選んだ曲を、AME Music に代わって Spotify が再生します。Spotify が起動していなければ自動で起動します。自分の曲と Spotify の曲は、同じ再生待ちに並べられます。Spotify 側の曲は ListenBrainz で照合するので、新しい曲や珍しい曲は見つからないことがあり、その場合は Spotify の検索を開きます。無料プランでは、曲を指定した再生が制限されることがあります。
+Spotify の Linux アプリ（`flatpak install --user flathub com.spotify.Client`）を入れて一度ログインしておくと、検索結果で自分の曲の続きに Spotify の曲が並び、押すと裏の Spotify が再生します。起動していなければ自動で起動します。お気に入り、プレイリスト、再生待ち、履歴、ランキングでは自分の曲と同じように扱えます。Spotify の API は使わないので、開発者登録は要りません。曲は iTunes Search API で探して ListenBrainz で照合するため、新しい曲や珍しい曲は照合できないことがあり、その場合は Spotify の検索を開きます。無料プランの広告はそのまま流れ、終わってから曲が始まります。ブラウザ版では、Spotify の曲は Spotify のページで開きます。
 
 音は元のアプリから出ます。MPRIS に対応したプレーヤーなら、サービスを問わず使えます。ブラウザは曲のページの URL を伝えないことがあり、そのときはサービス名の代わりにブラウザ名が出ます。
 

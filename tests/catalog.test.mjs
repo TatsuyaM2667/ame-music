@@ -1,6 +1,6 @@
 import assert from "node:assert/strict";
 import test from "node:test";
-import { renameArtist, buildCatalog, splitArtists, station, tally } from "../public/catalog.js";
+import { renameArtist, buildCatalog, splitArtists, station, tally, unowned } from "../public/catalog.js";
 
 const track = (key, artist, album) => ({ key, title: key, artist, album, art: null, added: 1 });
 
@@ -74,4 +74,15 @@ test("station: every song once, close artists first, and no artist twice in a ro
   assert.ok(place("seed") < place("far") && place("friend") < place("far"));
   assert.equal(station([], new Map()).length, 0);
   assert.equal(station(tracks.filter((t) => t.artist === "S"), new Map()).length, 10); // no choice
+});
+
+test("songs from Spotify: known by key, not part of the library, and hidden from the search when we own them", () => {
+  const library = { tracks: [track("Lemon", "米津玄師", "X"), track("青と夏", "Mrs.GREEN APPLE", "Y")] };
+  const c = buildCatalog(library, { tracks: {}, artists: {}, songs: [{ ...track("spotify:1", "New, 米津玄師", "Z"), spotify: "1" }] });
+  assert.equal(c.byKey.get("spotify:1").kept, true);
+  assert.equal(c.tracks.length, 2);
+  assert.equal(c.albums.has("Z") || c.artists.has("New"), false);
+  const found = [["LEMON", "米津 玄師"], ["青と夏", "Mrs. GREEN APPLE"], ["感電", "米津玄師"], ["感電", "米津玄師"], ["Lemon", "Someone"]]
+    .map(([title, artist]) => ({ title, artist, artists: splitArtists(artist) }));
+  assert.deepEqual(unowned(found, c.tracks), [found[2], found[4]]);
 });

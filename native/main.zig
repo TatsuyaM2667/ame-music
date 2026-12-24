@@ -118,7 +118,7 @@ fn onDecidePolicy(_: Ptr, decision: Ptr, kind: c_int, window: Opt) callconv(.c) 
     if (kind > 1) return 0; // 0: navigation, 1: new window, 2: response
     const uri = webkit_uri_request_get_uri(webkit_navigation_action_get_request(webkit_navigation_policy_decision_get_navigation_action(decision)));
     if (kind == 0 and staysInside(std.mem.span(uri), std.mem.span(home()))) return 0;
-    if (host(std.mem.span(uri)) != null) {
+    if (host(std.mem.span(uri)) != null or std.mem.startsWith(u8, std.mem.span(uri), "spotify:search:")) {
         const launcher = gtk_uri_launcher_new(uri);
         gtk_uri_launcher_launch(launcher, window, null, null, null);
         g_object_unref(launcher);

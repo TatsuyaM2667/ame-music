@@ -215,7 +215,7 @@ a.hit { position: static !important; } /* its ::after has to cover the row, not 
 .idle #like { visibility: hidden; }
 .from { margin-left: 10px; font-weight: 700; color: var(--obi); }
 /* another app plays: it has its own volume, and its sound cannot be drawn. foreign: it also has its own queue */
-.remote :is(#like, #volume, #viz, #viz-btn), .foreign :is(#shuffle, #mode, #queue) { visibility: hidden; }
+.remote :is(#volume, #viz, #viz-btn), .foreign :is(#like, #shuffle, #mode, #queue) { visibility: hidden; }
 .outside .row { grid-template-columns: auto minmax(0, 1.4fr) minmax(0, 1fr) auto auto; }
 #view > .jump { margin: 0 0 24px; }
 .center { display: flex; flex-direction: column; align-items: center; min-width: 0; }

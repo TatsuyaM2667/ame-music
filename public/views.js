@@ -1,15 +1,18 @@
 import { $, cover, h, icon, toast } from "./dom.js";
-import { buildCatalog, station, tally } from "./catalog.js";
+import { buildCatalog, station, tally, unowned } from "./catalog.js";
 import { lookUp } from "./wiki.js";
 import { watch } from "./mv.js";
-import { player, save, saved } from "./player.js";
-import { control, inApp, others } from "./remote.js";
+import { bridge, player, save, saved } from "./player.js";
+import { control, others } from "./remote.js";
 import { SERVICES, findSongs, matchSpotify } from "./services.js";
 import { api, attempt, goToGithub, store } from "./store.js";
 import { fmtTime, search as match } from "./wasm.js";
 
 export let cat;
 let files; // library.json
+
+store.addEventListener("kept", ({ song }) => cat.byKey.set(song.key, song));
+const artistsOf = (t) => t.artists.filter((a) => cat.artists.has(a)); // Spotify's songs bring artists without a page here
 
 /** Reads the library once and the administrators' edits every time. */
 export async function loadCatalog() {
@@ -48,8 +51,8 @@ function iconButton(label, name, onclick) {
   return h("button.round", { onclick, title: label, "aria-label": label }, icon(name));
 }
 
-function likeButton(kind, id) {
-  const el = iconButton("お気に入り", "heart", () => attempt(() => store.toggleLike(kind, id)));
+function likeButton(kind, id, song) {
+  const el = iconButton("お気に入り", "heart", () => attempt(() => store.toggleLike(kind, id, song)));
   el.setAttribute("data-like", `${kind}:${id}`);
   el.setAttribute("aria-pressed", store.liked(kind, id));
   return el;
@@ -61,7 +64,7 @@ function artistLinks(track) {
   let rest = track.artist;
   for (const name of track.artists) {
     const at = rest.indexOf(name);
-    out.push(rest.slice(0, at), h("a", { href: link("artist", name) }, name));
+    out.push(rest.slice(0, at), cat.artists.has(name) ? h("a", { href: link("artist", name) }, name) : name);
     rest = rest.slice(at + name.length);
   }
   return rest && !track.artists.some((a) => rest.includes(a)) ? [...out, rest] : out;
@@ -76,8 +79,8 @@ function trackList(tracks, { play = (t) => player.play(tracks, t), note, menu, l
       t.mv && h("button.mv", { onclick: () => watch(t), "aria-label": `${t.title}のMVを見る` }, "MV"))),
     note
       ? h("span.note", null, note(t, i))
-      : !t.key ? h("span.note", null, "Spotify") : h("a.note", { href: cat.albums.has(t.album) ? link("album", t.album) : null }, cat.albums.has(t.album) ? t.album : ""),
-    t.key ? likeButton("track", t.key) : h("span"),
+      : t.spotify ? h("span.note", null, "Spotify") : h("a.note", { href: cat.albums.has(t.album) ? link("album", t.album) : null }, cat.albums.has(t.album) ? t.album : ""),
+    t.key ? likeButton("track", t.key, t) : h("span"),
     h("span.time", null, fmtTime(t.duration)),
     iconButton("その他", "more", (e) => openMenu(e.currentTarget, t, menu?.(t, i))),
   )));
@@ -122,27 +125,27 @@ function openMenu(anchor, track, extra = []) {
   const menu = $("menu");
   const item = (label, run) => h("button", { onclick: () => { menu.hidePopover(); run(); } }, label);
   const mine = store.playlists.filter((p) => p.mine);
-  menu.replaceChildren(...(track.key ? [
-    item("次に再生", () => { player.enqueue([track], true); toast("次に再生します"); }),
-    item("この曲からステーション", () => tune(track.title, track.artists.map((a) => [a, 1]), cat.tracks, track)),
-    item(store.liked("track", track.key) ? "お気に入りから外す" : "お気に入りに追加", () => attempt(() => store.toggleLike("track", track.key))),
-    item("再生待ちの最後に追加", () => { player.enqueue([track], false); toast("再生待ちに追加しました"); }),
+  const outsider = track.spotify || !track.key; // a song from Spotify, or one that was not found there
+  const queued = track.key && (bridge || !track.spotify);
+  const near = artistsOf(track);
+  menu.replaceChildren(...[
+    queued && item("次に再生", () => { player.enqueue([track], true); toast("次に再生します"); }),
+    near.length > 0 && item("この曲からステーション", () => tune(track.title, near.map((a) => [a, 1]), cat.tracks, queued && track)),
+    track.key && item(store.liked("track", track.key) ? "お気に入りから外す" : "お気に入りに追加", () => attempt(() => store.toggleLike("track", track.key, track))),
+    queued && item("再生待ちの最後に追加", () => { player.enqueue([track], false); toast("再生待ちに追加しました"); }),
     ...extra.map(([label, run]) => item(label, run)),
-    store.admin && item("曲の情報を編集", () => (location.hash = link("admin", "track", track.key))),
-    store.admin && item("曲を削除", () => attempt(() => removeTracks([track], `「${track.title}」`))),
-    h("hr"),
-    ...mine.map((p) => item(`「${p.name}」に追加`, () => attempt(async () => {
+    store.admin && !outsider && item("曲の情報を編集", () => (location.hash = link("admin", "track", track.key))),
+    store.admin && !outsider && item("曲を削除", () => attempt(() => removeTracks([track], `「${track.title}」`))),
+    ...(outsider ? Object.entries(SERVICES).map(([name, url]) => item(`${name}で開く`, () => open(url(track), "_blank", "noreferrer"))) : []),
+    track.key && h("hr"),
+    ...(track.key ? mine : []).map((p) => item(`「${p.name}」に追加`, () => attempt(async () => {
       if (p.tracks.includes(track.key)) return toast(`「${p.name}」にはもう入っています`);
+      await store.keep(track);
       await store.editPlaylist(p.id, { tracks: [...p.tracks, track.key] });
       toast(`「${p.name}」に追加しました`);
     }))),
-    item("新しいプレイリストに追加", () => newPlaylist([track.key])),
-  ] : [ // shortcut: songs from Spotify fit in the queue only; playlists and likes hold keys of our own files
-    item("次に再生", () => { player.enqueue([track], true); toast("次に再生します"); }),
-    item("再生待ちの最後に追加", () => { player.enqueue([track], false); toast("再生待ちに追加しました"); }),
-    ...extra.map(([label, run]) => item(label, run)),
-    item("Spotifyで開く", () => (location.href = SERVICES.Spotify(track))),
-  ]).filter(Boolean));
+    track.key && item("新しいプレイリストに追加", () => attempt(async () => { await store.keep(track); newPlaylist([track.key]); })),
+  ].filter(Boolean));
   menu.showPopover();
   const at = anchor.getBoundingClientRect();
   const { offsetWidth: w, offsetHeight: ht } = menu;
@@ -186,7 +189,7 @@ const strip = (label, art, size, name) => h("span.stripped", null, h("span.strip
 
 /** `counts`: the member's plays per track, all time. */
 function stations(counts) {
-  const top = tally(counts, cat.byKey, (t) => t.artists);
+  const top = tally(counts, cat.byKey, artistsOf);
   const taste = top.map(({ name, n }) => [name, n / top[0].n]);
   const heard = new Set(counts.map((c) => c.key));
   const fresh = cat.tracks.filter((t) => !heard.has(t.key));
@@ -285,48 +288,58 @@ function mv() {
   return [h("h1", null, "MV"), grid(videos.map((t) => mvCard(t, videos)), "wide")];
 }
 
-// Songs outside the library: found here, played by the service the user picked. In the desktop app Spotify plays
-// them for us, as part of our own queue; everything else opens in the browser.
+// Songs outside the library. In the desktop app they continue our own list of songs, and Spotify plays them for us as
+// part of our queue. In a browser they are a section of links to the service the user picked.
 let service = saved("service", "Spotify");
 let asked = ""; // the text the list on screen belongs to
-const outside = h("section", { hidden: true });
+const outside = h(bridge ? "div" : "section", { hidden: true });
 const jump = button("ほかのサービスの曲へ", null, () => outside.scrollIntoView(), { hidden: true, className: "btn jump" }); // our own matches can fill many screens
+let own = []; // the songs of our own above them
 let songs = [];
 let matching = Promise.resolve(); // done when the songs know their Spotify ids
 let matched = false;
 
+const playFound = (track) => player.play([...own, ...songs.filter((s) => s.spotify)], track);
+
 async function playOutside(song) {
-  toast(matched ? "Spotifyで再生します" : "Spotifyの曲と照合してから再生します");
+  if (!matched) toast("Spotifyで曲を探しています");
   await matching;
-  if (song.spotify) return player.play(songs.filter((s) => s.spotify), song);
-  toast("この曲は自動で再生できないため、Spotifyの検索を開きます");
-  location.href = SERVICES.Spotify(song); // the app opens it in the browser
+  if (song.spotify) return playFound(song);
+  toast("自動で再生できない曲なので、Spotifyの検索を開きます");
+  location.href = `spotify:search:${encodeURIComponent(`${song.title} ${song.artist}`)}`; // native/main.zig hands it to Spotify
 }
 
 function showOutside(message) {
+  if (bridge) {
+    outside.replaceChildren(message ? h("p.hint", null, message)
+      : trackList(songs, { play: playOutside, note: (s) => (matched && !s.spotify ? "Spotifyの検索で開く" : "Spotify") }));
+    return markPlaying();
+  }
   const pick = h("select", { "aria-label": "開くサービス", onchange: (e) => { save("service", service = e.target.value); showOutside(); } },
-    Object.keys(SERVICES).map((name) => h("option", { value: name, selected: name === service }, inApp && name === "Spotify" ? "Spotifyで再生" : `${name}で開く`)));
-  outside.replaceChildren(...[h("div.head", null, h("h2", null, "ほかのサービス"), pick),
-    inApp && service === "Spotify" && !message && h("p.hint", null, matched ? "曲を押すと、Spotifyが再生します。" : "Spotifyの曲と照合しています。数秒かかります。"),
+    Object.keys(SERVICES).map((name) => h("option", { value: name, selected: name === service }, `${name}で開く`)));
+  outside.replaceChildren(h("div.head", null, h("h2", null, "ほかのサービス"), pick),
     message ? h("p.hint", null, message) : h("ol.tracks.outside", null, songs.map((s) => h("li.row", null,
-      inApp && service === "Spotify"
-        ? h("button.hit", { onclick: () => playOutside(s), "aria-label": `${s.title}（${s.artist}）をSpotifyで再生` }, cover(s.art, s.title))
-        : h("a.hit", { href: SERVICES[service](s), target: "_blank", rel: "noreferrer", "aria-label": `${s.title}（${s.artist}）を${service}で開く` }, cover(s.art, s.title)),
+      h("a.hit", { href: SERVICES[service](s), target: "_blank", rel: "noreferrer", "aria-label": `${s.title}（${s.artist}）を${service}で開く` }, cover(s.art, s.title)),
       h("span.txt", null, h("span.name", null, s.title), h("span.sub", null, s.artist)),
-      h("span.note", null, inApp && service === "Spotify" && matched && !s.spotify ? "Spotifyの検索で開く" : s.album), h("span.time", null, fmtTime(s.duration)),
-      inApp && service === "Spotify" && (s.spotify ? iconButton("その他", "more", (e) => openMenu(e.currentTarget, s)) : h("span.round")))))].filter(Boolean));
+      h("span.note", null, s.album), h("span.time", null, fmtTime(s.duration))))));
 }
 
 let typing = 0;
 function lookOutside(text) {
   clearTimeout(typing);
-  jump.hidden = outside.hidden = text.length < 2;
+  outside.hidden = text.length < 2;
+  jump.hidden = outside.hidden || Boolean(bridge);
   if (outside.hidden || text === asked) return;
+  if (bridge) {
+    asked = "";
+    songs = [];
+    outside.replaceChildren(h("p.hint", null, "Spotifyの曲を探しています…"));
+  }
   typing = setTimeout(async () => { // Apple allows about 20 searches a minute
     asked = text;
     const found = await findSongs(text).catch(() => null);
     if (asked !== text) return;
-    songs = found ?? [];
+    songs = bridge ? unowned(found ?? [], cat.tracks) : found ?? [];
     matched = false;
     const mine = songs;
     matching = matchSpotify(mine).catch(() => {}).then(() => { // unmatched songs still open a search
@@ -334,7 +347,7 @@ function lookOutside(text) {
       matched = true;
       if (mine.length) showOutside();
     });
-    showOutside(!found ? "検索できませんでした。少し待ってからやり直してください。" : !songs.length && "見つかりませんでした。");
+    showOutside(!found ? "検索できませんでした。少し待ってからやり直してください。" : !songs.length && (bridge ? "Spotifyの曲は見つかりませんでした。" : "見つかりませんでした。"));
     if (!found) asked = "";
   }, 600);
 }
@@ -360,18 +373,28 @@ function search() {
     const artists = match([...cat.artists.values()], (a) => a.name, query).slice(0, 12);
     const albums = match([...cat.albums.values()], (a) => `${a.name} ${a.artist}`, query).slice(0, 16);
     const tracks = match(cat.tracks, (t) => `${t.title} ${t.artist} ${t.album}`, query);
+    const few = 20; // enough to see that it is ours, and short enough to reach Spotify's songs
+    own = bridge ? tracks.slice(0, few) : tracks;
+    const list = h("div", null, trackList(own, { play: bridge ? playFound : undefined }));
+    const rest = own.length < tracks.length && button(`自分の曲をすべて表示（${tracks.length}）`, null, () => {
+      own = tracks;
+      list.replaceChildren(trackList(own, { play: playFound }));
+      rest.remove();
+      markPlaying();
+    });
+    const either = tracks.length > 0 || (bridge && !outside.hidden);
     results.replaceChildren(...[
       artists.length > 0 && section("アーティスト", shelf(artists.map(artistCard))),
       albums.length > 0 && section("アルバム", shelf(albums.map(albumCard))),
-      tracks.length > 0 && section(`曲（${tracks.length}）`, trackList(tracks)),
-      !artists.length && !tracks.length && empty(`「${query}」に合うものはありません。別の言葉で試してください。`),
+      either && section(bridge ? "曲" : `曲（${tracks.length}）`, h("div", null, list, rest, bridge && outside)),
+      !artists.length && !either && empty(`「${query}」に合うものはありません。別の言葉で試してください。`),
     ].filter(Boolean));
     markPlaying();
   };
   input.oninput = update;
   update();
   queueMicrotask(() => matchMedia("(pointer: fine)").matches && input.focus());
-  return [input, jump, results, outside];
+  return bridge ? [input, results] : [input, jump, results, outside];
 }
 
 const SORTS = {
@@ -517,7 +540,7 @@ async function ranking(type = "tracks", days = "7", who = "all") {
       const t = cat.byKey.get(key);
       return { n, art: t.art, size: 112, name: t.title, sub: t.artist, key, onclick: (list) => player.play(list, t) };
     }),
-    artists: () => tally(data.tracks, cat.byKey, (t) => t.artists).slice(0, 100).map(({ name, n }) => {
+    artists: () => tally(data.tracks, cat.byKey, artistsOf).slice(0, 100).map(({ name, n }) => {
       const a = cat.artists.get(name);
       return { n, art: a.image ?? a.art, size: a.image ? 400 : 112, name, href: link("artist", name) };
     }),
@@ -594,7 +617,7 @@ async function account() {
   const all = await api("ranking");
   const total = all.tracks.reduce((sum, t) => sum + t.n, 0);
   const minutes = Math.round(all.tracks.reduce((sum, t) => sum + t.n * (cat.byKey.get(t.key)?.duration ?? 0), 0) / 60);
-  const top = tally(all.tracks, cat.byKey, (t) => t.artists).slice(0, 8).map((a) => cat.artists.get(a.name));
+  const top = tally(all.tracks, cat.byKey, artistsOf).slice(0, 8).map((a) => cat.artists.get(a.name));
   return [
     h("h1", null, store.name),
     h("p.sub", null, total ? `これまでに${total}回再生、およそ${minutes}分聴きました。` : "まだ再生の記録はありません。"),
