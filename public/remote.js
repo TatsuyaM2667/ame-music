@@ -22,13 +22,13 @@ class RemoteTrack {
   }
 
   seek(time) {
-    this.send("Seek", Math.round((time - this.time) * 1e6)); // microseconds from here
+    this.send("SetPosition", Math.round(time * 1e6)); // microseconds
     this.position = time;
     this.at = now();
   }
 
   send(command, value = 0) {
-    bridge.postMessage(`${this.id} ${command} ${value}`);
+    bridge.postMessage(`${this.id} ${command} ${value} ${this.track}`);
   }
 }
 

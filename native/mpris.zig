@@ -18,6 +18,7 @@ extern fn g_variant_get_int64(v: Ptr) i64;
 extern fn g_variant_get_uint64(v: Ptr) u64;
 extern fn g_variant_get_double(v: Ptr) f64;
 extern fn g_variant_get_boolean(v: Ptr) c_int;
+extern fn g_variant_is_object_path(text: Str) c_int;
 extern fn g_variant_n_children(v: Ptr) usize;
 extern fn g_variant_get_child_value(v: Ptr, i: usize) Ptr;
 extern fn g_variant_lookup_value(dict: Ptr, key: Str, kind: ?Str) Opt;
@@ -46,6 +47,7 @@ const Report = struct {
     artist: []const u8 = "",
     album: []const u8 = "",
     url: []const u8 = "",
+    track: []const u8 = "", // the player's own id of the song
     art: []const u8 = "",
     position: f64 = 0,
     duration: f64 = 0,
@@ -142,6 +144,7 @@ fn onProperties(_: Opt, result: Ptr, which: Ptr) callconv(.c) void {
     r.artist = text(song, "xesam:artist");
     r.album = text(song, "xesam:album");
     r.url = text(song, "xesam:url");
+    r.track = text(song, "mpris:trackid");
     r.art = picture(text(song, "mpris:artUrl"));
     r.duration = number(song, "mpris:length") / 1e6;
 }
@@ -160,7 +163,7 @@ fn text(dict: Ptr, key: Str) [:0]const u8 {
     const v = g_variant_lookup_value(dict, key, null) orelse return "";
     defer g_variant_unref(v);
     const kind = std.mem.span(g_variant_get_type_string(v));
-    if (std.mem.eql(u8, kind, "s")) return a.dupeSentinel(u8, std.mem.span(g_variant_get_string(v, null)), 0) catch "";
+    if (std.mem.eql(u8, kind, "s") or std.mem.eql(u8, kind, "o")) return a.dupeSentinel(u8, std.mem.span(g_variant_get_string(v, null)), 0) catch "";
     if (!std.mem.eql(u8, kind, "as")) return "";
     var out: std.ArrayList(u8) = .empty;
     for (0..g_variant_n_children(v)) |i| {
@@ -232,16 +235,17 @@ fn isPlayer(name: []const u8) bool {
     return std.mem.startsWith(u8, name, prefix);
 }
 
-const Command = struct { id: []const u8, method: Method, value: i64 };
-const Method = enum { PlayPause, Pause, Next, Previous, Seek };
+const Command = struct { id: []const u8, method: Method, value: i64, track: []const u8 };
+const Method = enum { PlayPause, Pause, Next, Previous, SetPosition };
 
-/// "<bus name> <method> <number>"
+/// "<bus name> <method> <number> <track>"; only SetPosition uses the last two.
 fn parse(message: []const u8) ?Command {
     var parts = std.mem.splitScalar(u8, message, ' ');
     const id = parts.next() orelse return null;
     const method = std.meta.stringToEnum(Method, parts.next() orelse return null) orelse return null;
     const value = std.fmt.parseInt(i64, parts.next() orelse return null, 10) catch return null;
-    return if (isPlayer(id) and id.len < 256 and parts.next() == null) .{ .id = id, .method = method, .value = value } else null;
+    const track = parts.next() orelse return null;
+    return if (isPlayer(id) and id.len < 256 and parts.next() == null) .{ .id = id, .method = method, .value = value, .track = track } else null;
 }
 
 /// A message from the page: a command, or "hello" when it has loaded.
@@ -251,21 +255,28 @@ pub fn onMessage(message: []const u8) void {
     const c = parse(message) orelse return;
     var name: [256]u8 = undefined;
     const id = std.fmt.bufPrintSentinel(&name, "{s}", .{c.id}, 0) catch return;
-    const args: Opt = if (c.method == .Seek) g_variant_new("(x)", c.value) else null;
+    var path: [512]u8 = undefined;
+    var args: Opt = null;
+    if (c.method == .SetPosition) { // not Seek: Firefox moves 10 seconds whatever distance it is given
+        const track = std.fmt.bufPrintSentinel(&path, "{s}", .{c.track}, 0) catch return;
+        if (g_variant_is_object_path(track) == 0) return; // GLib aborts on a bad one
+        args = g_variant_new("(ox)", track.ptr, c.value);
+    }
     g_dbus_connection_call(b, id, object, player_iface, @tagName(c.method), args, null, 1, 1000, null, null, null);
 }
 
 test "only known commands for other players are carried out" {
     const t = std.testing;
-    const seek = parse("org.mpris.MediaPlayer2.spotify Seek -5000000").?;
+    const seek = parse("org.mpris.MediaPlayer2.spotify SetPosition 5000000 /track/1").?;
     try t.expectEqualStrings("org.mpris.MediaPlayer2.spotify", seek.id);
-    try t.expectEqual(-5000000, seek.value);
-    try t.expectEqual(.PlayPause, parse("org.mpris.MediaPlayer2.chromium.instance2 PlayPause 0").?.method);
+    try t.expectEqual(5000000, seek.value);
+    try t.expectEqualStrings("/track/1", seek.track);
+    try t.expectEqual(.PlayPause, parse("org.mpris.MediaPlayer2.chromium.instance2 PlayPause 0 ").?.method);
     for ([_][]const u8{
-        "",                                     "hello",
-        "org.freedesktop.login1 Pause 0",       "org.mpris.MediaPlayer2.spotify Quit 0",
-        "org.mpris.MediaPlayer2.spotify Seek x", "org.mpris.MediaPlayer2.spotify Pause 0 0",
-        "org.mpris.MediaPlayer2.io.github.tatsuyam2667.AmeMusic.Sandboxed.instance-45 Pause 0",
+        "",                                                                                      "hello",
+        "org.freedesktop.login1 Pause 0 ",                                                       "org.mpris.MediaPlayer2.spotify Quit 0 ",
+        "org.mpris.MediaPlayer2.spotify SetPosition x /",                                        "org.mpris.MediaPlayer2.spotify Pause 0 / 0",
+        "org.mpris.MediaPlayer2.io.github.tatsuyam2667.AmeMusic.Sandboxed.instance-45 Pause 0 ",
     }) |bad| try t.expectEqual(null, parse(bad));
 }
 
