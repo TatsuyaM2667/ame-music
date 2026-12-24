@@ -1,0 +1,10 @@
+{
+  "manifest_version": 2,
+  "name": "AME Music for Spotify",
+  "version": "1.0",
+  "description": "Lets the AME Music desktop app play songs in this browser's Spotify tab.",
+  "browser_specific_settings": { "gecko": { "id": "spotify@ame-music.pages.dev", "strict_min_version": "128.0" } },
+  "permissions": ["https://open.spotify.com/*"],
+  "background": { "scripts": ["background.js"] },
+  "content_scripts": [{ "matches": ["https://open.spotify.com/*"], "js": ["content.js"] }]
+}

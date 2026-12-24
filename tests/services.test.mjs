@@ -7,7 +7,7 @@ globalThis.document = { getElementById: () => new EventTarget() };
 globalThis.addEventListener = () => {};
 globalThis.setInterval = () => {}; // its clock would keep the test running
 globalThis.fetch = async () => new Response(Uint8Array.of(0, 97, 115, 109, 1, 0, 0, 0), { headers: { "content-type": "application/wasm" } }); // an empty module
-const { accepts, choose, merge } = await import("../public/remote.js");
+const { accepts, choose, merge, withWeb } = await import("../public/remote.js");
 
 const reply = (data, status = 200) => async (url) => (reply.url = url, new Response(JSON.stringify(data), { status }));
 
@@ -81,4 +81,12 @@ test("other apps: a report about the same song keeps its object, and the last on
   assert.equal(choose(undefined, [a], null, true), null);  // AME has its own song
   assert.equal(choose(undefined, [b, a], null, false), a); // a playing one before a paused one
   assert.equal(choose(undefined, [], a, false), null);     // the app was closed
+});
+
+test("the web player's song is shown once, as the add-on reports it", () => {
+  const zen = { id: "org.mpris.MediaPlayer2.firefox.1", title: "群青", url: "" };
+  const video = { id: "org.mpris.MediaPlayer2.firefox.2", title: "MV", url: "https://www.youtube.com/watch?v=1" };
+  assert.deepEqual(withWeb([zen, video], { title: "群青", track: "/track/1" }).map((r) => r.id), [video.id, "web"]);
+  assert.deepEqual(withWeb([zen], null), [zen]);
+  assert.deepEqual(withWeb([zen], { title: "" }), [zen]); // connected, nothing played yet
 });

@@ -3,7 +3,7 @@
 ZIG ?= zig
 ODIN ?= odin
 
-all: public/wasm/search.wasm public/wasm/player.wasm
+all: public/wasm/search.wasm public/wasm/player.wasm public/ame-spotify.xpi
 
 public/wasm/search.wasm: src/zig/search.zig
 	mkdir -p public/wasm
@@ -13,6 +13,11 @@ public/wasm/player.wasm: src/odin/player.odin
 	mkdir -p public/wasm
 	$(ODIN) build src/odin -target:freestanding_wasm32 -build-mode:exe -o:size -no-entry-point -default-to-nil-allocator -out:$@
 
+# Browser add-on that lets the desktop app use Spotify's web player.
+public/ame-spotify.xpi: $(wildcard extension/*)
+	rm -f $@
+	cd extension && zip -qX ../$@ *
+
 # Desktop app for Linux: needs GTK 4 and WebKitGTK 6.0. cc links it, so it works with both glibc and musl.
 APP = io.github.tatsuyam2667.AmeMusic
 PREFIX ?= $(HOME)/.local
@@ -20,7 +25,7 @@ SHARE = $(DESTDIR)$(PREFIX)/share
 
 app: build/ame-music
 
-build/ame-music: native/main.zig native/mpris.zig
+build/ame-music: native/main.zig native/mpris.zig native/web.zig
 	mkdir -p build
 	$(ZIG) build-obj native/main.zig -O ReleaseSafe -fPIC -fstrip -fno-stack-check -femit-bin=build/ame-music.o
 	$(CC) build/ame-music.o -o $@ `pkg-config --libs webkitgtk-6.0`

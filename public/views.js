@@ -3,7 +3,7 @@ import { buildCatalog, station, tally, unowned } from "./catalog.js";
 import { lookUp } from "./wiki.js";
 import { watch } from "./mv.js";
 import { bridge, player, save, saved } from "./player.js";
-import { control, others } from "./remote.js";
+import { control, findOnSpotify, others } from "./remote.js";
 import { SERVICES, findSongs, matchSpotify } from "./services.js";
 import { api, attempt, goToGithub, store } from "./store.js";
 import { fmtTime, search as match } from "./wasm.js";
@@ -304,15 +304,16 @@ const playFound = (track) => player.play([...own, ...songs.filter((s) => s.spoti
 async function playOutside(song) {
   if (!matched) toast("Spotifyで曲を探しています");
   await matching;
+  if (!song.spotify && (song.spotify = await findOnSpotify(song) ?? undefined)) song.key = `spotify:${song.spotify}`;
   if (song.spotify) return playFound(song);
   toast("自動で再生できない曲なので、Spotifyの検索を開きます");
-  location.href = `spotify:search:${encodeURIComponent(`${song.title} ${song.artist}`)}`; // native/main.zig hands it to Spotify
+  location.href = SERVICES.Spotify(song); // native/main.zig hands it to the browser
 }
 
 function showOutside(message) {
   if (bridge) {
     outside.replaceChildren(message ? h("p.hint", null, message)
-      : trackList(songs, { play: playOutside, note: (s) => (matched && !s.spotify ? "Spotifyの検索で開く" : "Spotify") }));
+      : trackList(songs, { play: playOutside, note: (s) => (matched && !s.spotify ? "Spotifyで探す" : "Spotify") }));
     return markPlaying();
   }
   const pick = h("select", { "aria-label": "開くサービス", onchange: (e) => { save("service", service = e.target.value); showOutside(); } },
@@ -633,6 +634,9 @@ async function account() {
       h("span", null, h("b", null, "再生履歴をみんなに共有する"), h("small", null, "オフにすると、過去の分も含めて「みんな」の履歴とランキングに出なくなります。"))),
       store.github === null ? "" : store.github ? h("p.hint", null, "GitHubと連携済みです。GitHubでもログインできます。")
         : button("GitHubと連携する", "github", () => attempt(goToGithub)))),
+    bridge && section("Spotify", h("div", null,
+      h("p.hint", null, "ログイン済みのブラウザのSpotifyで再生します。拡張機能を一度入れてください（ZenなどFirefox系）。"),
+      h("a.btn", { href: "/ame-spotify.xpi" }, "ブラウザに拡張機能を入れる"))),
     store.admin && h("p.phone-only", null, h("a.btn", { href: "#/admin" }, "管理画面を開く")),
     button("ログアウト", null, () => attempt(async () => { await api("auth/logout", "POST"); store.dispatchEvent(new Event("signed-out")); })),
   ];

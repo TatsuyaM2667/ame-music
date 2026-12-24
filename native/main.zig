@@ -3,6 +3,7 @@
 
 const std = @import("std");
 const mpris = @import("mpris.zig");
+const web = @import("web.zig");
 
 const app_id = "io.github.tatsuyam2667.AmeMusic";
 const site = "https://ame-music.pages.dev/";
@@ -90,7 +91,8 @@ fn host(uri: []const u8) ?[]const u8 {
 
 /// The window shows the site and GitHub's login. Every other page belongs in the browser.
 fn staysInside(uri: []const u8, own: []const u8) bool {
-    const to = host(uri) orelse return !std.mem.startsWith(u8, uri, "spotify:");
+    if (std.mem.endsWith(u8, uri, ".xpi")) return false; // the add-on is for the browser
+    const to = host(uri) orelse return true;
     return std.mem.eql(u8, to, host(own) orelse "") or std.mem.eql(u8, to, "github.com");
 }
 
@@ -111,14 +113,17 @@ fn onMessage(_: Ptr, value: Ptr, _: Opt) callconv(.c) void {
     if (!showsSite()) return;
     const message = jsc_value_to_string(value);
     defer g_free(message);
-    mpris.onMessage(std.mem.span(message));
+    const text = std.mem.span(message);
+    if (std.mem.startsWith(u8, text, "web ")) return web.command(text[4..]);
+    if (std.mem.eql(u8, text, "hello")) web.tell();
+    mpris.onMessage(text);
 }
 
 fn onDecidePolicy(_: Ptr, decision: Ptr, kind: c_int, window: Opt) callconv(.c) c_int {
     if (kind > 1) return 0; // 0: navigation, 1: new window, 2: response
     const uri = webkit_uri_request_get_uri(webkit_navigation_action_get_request(webkit_navigation_policy_decision_get_navigation_action(decision)));
     if (kind == 0 and staysInside(std.mem.span(uri), std.mem.span(home()))) return 0;
-    if (host(std.mem.span(uri)) != null or std.mem.startsWith(u8, std.mem.span(uri), "spotify:search:")) {
+    if (host(std.mem.span(uri)) != null) {
         const launcher = gtk_uri_launcher_new(uri);
         gtk_uri_launcher_launch(launcher, window, null, null, null);
         g_object_unref(launcher);
@@ -182,6 +187,7 @@ fn onActivate(app: Ptr, _: Opt) callconv(.c) void {
     connect(content, "script-message-received::ame", &onMessage, null);
     _ = webkit_user_content_manager_register_script_message_handler(content, "ame", null);
     mpris.start(&runInPage);
+    web.start(&runInPage);
     var color: [4]f32 = undefined;
     _ = gdk_rgba_parse(&color, "#212327"); // no white flash before the page is drawn
     webkit_web_view_set_background_color(view, &color);
@@ -219,6 +225,7 @@ fn onStartup(_: Ptr, _: Opt) callconv(.c) void {
 
 test {
     _ = mpris;
+    _ = web;
 }
 
 test "only the site and GitHub's login stay in the window" {
@@ -228,6 +235,6 @@ test "only the site and GitHub's login stay in the window" {
         "https://ja.wikipedia.org/wiki/x",       "https://ame-music.pages.dev.example.com/", "https://github.com@example.com/",
         "https://example.com/?ame-music.pages.dev", "http://localhost:1/",                      "https://example.com\\@github.com/",
     }) |uri| try t.expect(!staysInside(uri, site));
-    try t.expect(!staysInside("spotify:search:a%20b", site));
+    try t.expect(!staysInside(site ++ "ame-spotify.xpi", site));
     try t.expect(staysInside("http://localhost:8788/api", "http://localhost:8788/"));
 }

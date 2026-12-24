@@ -62,9 +62,10 @@ function show(track) {
 // ---- Songs of our queue that Spotify plays for us ------------------------
 
 const SPOTIFY = "org.mpris.MediaPlayer2.spotify";
-const spotify = () => others.find((t) => t.id === SPOTIFY);
+let web = null; // the last report from Spotify's web player, by way of the add-on in extension/; null without a browser
+const spotify = () => others.find((t) => t.id === (web ? "web" : SPOTIFY));
 const isAd = (report) => Boolean(report?.track.includes("/ad/")); // Spotify's free plan
-const order = (command, value) => bridge.postMessage(`${SPOTIFY} ${command} 0 ${value}`);
+const order = (command, value) => bridge.postMessage(`${web ? "web" : SPOTIFY} ${command} 0 ${value}`);
 
 /** Whether Spotify's report is about the song it was asked for. It may play another edition, with another id. */
 export function accepts(song, report) {
@@ -85,14 +86,28 @@ player.addEventListener("order", async () => {
     } else {
       if (i > 0 && spotify()?.track.includes(song.spotify)) order("Play", "/");
       else order("OpenUri", `spotify:track:${song.spotify}`);
-      if (i === 1) toast("Spotifyの準備を待っています");
+      if (web?.signedOut) return toast("ブラウザのSpotifyにログインしてから、もう一度押してください");
+      if (i > 0 && web && !web.clicked) toast("ブラウザのSpotifyのタブを一度クリックしてください。音を出す許可になります"); // browsers' autoplay rule
+      else if (i === 1) toast("Spotifyの準備を待っています");
       i++;
     }
     await new Promise((done) => setTimeout(done, 3000));
     if (player.current !== song || song.as) return;
   }
-  toast("Spotifyで再生できませんでした。Spotifyを開いて、ログインしているか確認してください");
+  toast(web ? "Spotifyで再生できませんでした。ブラウザのSpotifyのタブを確認してください"
+    : "Spotifyにつながりません。アカウントの画面から、ブラウザに拡張機能を入れてください");
 });
+
+/** Looks for a song by name in the web player. Its id there, or null. */
+export async function findOnSpotify({ title, artist }) {
+  const ask = encodeURIComponent(JSON.stringify([title, artist]));
+  for (let i = 0; web && i < 120; i++) {
+    if (web.found?.ask === ask) return web.found.id;
+    if (i % 12 === 0) order("Find", ask); // again, in case the tab was still loading
+    await new Promise((done) => setTimeout(done, 250));
+  }
+  return null;
+}
 
 const left = () => player.remote.duration - player.remote.time;
 
@@ -106,10 +121,24 @@ setInterval(() => {
   if (player.remote.duration && left() < 0.7) player.next(true);
 }, 200);
 
-addEventListener("ame-players", ({ detail }) => {
+let players = []; // the last MPRIS reports
+addEventListener("ame-players", ({ detail }) => take(players = detail));
+addEventListener("ame-web", ({ detail }) => {
+  web = detail ? JSON.parse(detail) : null;
+  take(players);
+});
+
+/** The browser announces the web player's song as well; the add-on's report knows more. */
+export function withWeb(reports, page) {
+  if (!page?.title) return reports;
+  return [...reports.filter((r) => r.title !== page.title && serviceOf(r.url) !== "Spotify"),
+    { ...page, id: "web", app: "Spotify", url: "https://open.spotify.com/" }];
+}
+
+function take(reports) {
   const ending = player.remote && player.ours && player.remote.duration > 0 && left() < 3;
   const playing = new Set(others.filter((t) => t.playing).map((t) => t.id));
-  others = merge(others, detail);
+  others = merge(others, withWeb(reports, web));
   const song = player.current;
   let started = others.find((t) => t.playing && !playing.has(t.id));
   if (accepts(song, spotify())) {
@@ -125,7 +154,7 @@ addEventListener("ame-players", ({ detail }) => {
   first = false;
   show(choose(started, others, player.remote, Boolean(player.current)));
   player.emit("others");
-});
+}
 
 /** Brings another app's song to the bar, and starts or pauses it. */
 export function control(track) {

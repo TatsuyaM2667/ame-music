@@ -1,2 +1,4 @@
 /art/*
   Cache-Control: public, max-age=31536000, immutable
+/ame-spotify.xpi
+  Content-Type: application/x-xpinstall

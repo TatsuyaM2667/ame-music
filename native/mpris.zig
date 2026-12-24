@@ -262,13 +262,13 @@ fn isSpotifyTrack(uri: []const u8) bool {
 
 var launched: i64 = -60_000_000; // microseconds
 
-/// Spotify is not running: start it. The page asks for the song again until it plays.
+/// Spotify's app is not running: open its web player. The page asks for the song again until it plays.
 fn onOpened(_: Opt, result: Ptr, _: Opt) callconv(.c) void {
     if (g_dbus_connection_call_finish(bus.?, result, null)) |reply| return g_variant_unref(reply);
     const now = g_get_monotonic_time();
     if (now - launched < 60_000_000) return;
     launched = now;
-    _ = g_app_info_launch_default_for_uri("spotify:", null, null);
+    _ = g_app_info_launch_default_for_uri("https://open.spotify.com/", null, null);
 }
 
 /// A message from the page: a command, or "hello" when it has loaded.
