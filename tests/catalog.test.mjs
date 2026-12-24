@@ -54,6 +54,8 @@ test("added songs join the library, removed ones leave it, and both can be undon
   assert.deepEqual(c.removed.map((t) => t.key), ["2"]);
   assert.equal(c.byKey.has("2") || c.artists.has("B"), false);
   assert.equal(c.albums.get("Y").year, 2020);
+  const d = buildCatalog(library, { ...none, tracks: { 1: { gone: true } } }); // the files of 1 and "new" were deleted
+  assert.deepEqual([d.tracks.map((t) => t.key), d.removed, c.tracks.map((t) => t.removed)], [["2"], [], [true, true]]);
   assert.equal(buildCatalog(library, { ...none, songs }).byKey.get("new"), c.byKey.get("new")); // the same object, for the queue
   assert.deepEqual(buildCatalog(library, none).tracks.map((t) => t.key), ["1", "2"]);
 });

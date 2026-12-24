@@ -1,16 +1,10 @@
-import { fail, json, sha256 } from "../../../server/lib.js";
+import { fail, json, listFiles, sha256 } from "../../../server/lib.js";
 
 const PREFIX = "ame-music/art/";
 
 /** Every picture already in the bucket, to choose from. */
 export async function onRequestGet({ env }) {
-  const keys = [];
-  let cursor;
-  do {
-    const page = await env.MUSIC.list({ cursor });
-    keys.push(...page.objects.map((o) => o.key));
-    cursor = page.truncated ? page.cursor : undefined;
-  } while (cursor);
+  const keys = (await listFiles(env)).map((o) => o.key);
   return json(keys.filter((k) => /\.(jpe?g|png|webp|avif|gif)$/i.test(k) && !k.startsWith(PREFIX)));
 }
 

@@ -4,7 +4,7 @@ const text = (v) => typeof v === "string" && v.trim() !== "" && v.length <= 300;
 const between = (min, max) => (v) => Number.isInteger(v) && v >= min && v <= max;
 export const FIELDS = {
   title: text, artist: text, album: text, art: isArt, no: between(1, 9999), year: between(1000, 9999),
-  removed: (v) => v === true, // out of the library, but the file stays
+  removed: (v) => v === true, // out of the library, but the file stays; deleting in songs.js takes the file too
 };
 
 // { edits: [{ key, patch }], renamed?: { kind: "album" | "artist", from, to } }. null in a patch goes back to the value in library.json.

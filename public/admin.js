@@ -160,22 +160,15 @@ const remove = (tracks, what, tab) => attempt(async () => {
   if (await removeTracks(tracks, what)) location.replace(link("admin", tab));
 });
 
-/** Page of a song that was taken out of the library. */
+/** Page of a song that was taken out of the library while its file stayed, which deleting did at first. */
 function removedTrack(t) {
   return [
     back("tracks", "曲"),
     h("h1", null, t.title),
-    h("p.hint", null, `${t.artist}。この曲は削除されていて、どの画面にも出ません。`),
+    h("p.hint", null, `${t.artist}。この曲はどの画面にも出ませんが、ファイルはR2に残っています。`),
     h("div.actions", null,
       button("元に戻す", null, () => attempt(() => saveTracks([{ key: t.key, patch: { removed: null } }])), { className: "btn main" }),
-      t.uploaded && button("ファイルごと完全に削除", null, async () => {
-        if (await ask(`「${t.title}」のファイルを完全に削除しますか？元に戻せません。`, "完全に削除")) attempt(async () => {
-          await api(`admin/songs?key=${encodeURIComponent(t.key)}`, "DELETE");
-          await reload();
-          location.replace(link("admin", "tracks"));
-          toast("完全に削除しました");
-        });
-      })),
+      button("ファイルも削除", null, () => remove([t], `「${t.title}」`, "tracks"))),
   ];
 }
 
@@ -433,6 +426,26 @@ drop.ondrop = (e) => {
   attempt(() => choose([...e.dataTransfer.files]));
 };
 
+// ---- Storage -----------------------------------------------------------
+
+const FREE = 10e9; // what R2 stores without charge
+const amount = (bytes) => (bytes >= 1e9 ? `${(bytes / 1e9).toFixed(2)}GB` : `${Math.round(bytes / 1e6)}MB`);
+const used = h("span", null, "R2の使用量を調べています…");
+const level = h("i");
+const usage = h("div.usage", null, used, h("div", { ariaHidden: "true" }, level));
+
+async function measure() {
+  try {
+    const { bytes } = await api("admin/storage");
+    const left = FREE - bytes;
+    used.textContent = `R2の使用量 ${amount(bytes)}（無料枠10GB、${left < 0 ? `${amount(-left)}超過` : `残り${amount(left)}`}）`;
+    level.style.width = `${Math.min(100, (bytes / FREE) * 100)}%`;
+  } catch {
+    used.textContent = "R2の使用量を取得できません。自動でもう一度試します";
+  }
+}
+setInterval(() => usage.isConnected && !document.hidden && measure(), 5000);
+
 // ---- Lists -------------------------------------------------------------
 
 const untidy = (t) => !t.art || t.album === "Unknown" || t.artists.length === 0 || t.artists.includes("Unknown") || /\.(mp3|m4a|flac|wav)$/i.test(t.title);
@@ -442,7 +455,7 @@ const LISTS = {
     text: (t) => `${t.title} ${t.artist} ${t.album}`, id: (t) => t.key, art: (t) => t.art, name: (t) => t.title,
     sub: (t) => `${t.artist}${t.album === "Unknown" ? "" : `、${t.album}`}`,
     filters: { all: ["すべて", (t) => !t.removed], untidy: ["情報が足りない曲", (t) => !t.removed && untidy(t)], edited: ["変更した曲", (t) => !t.removed && edited(t)],
-      uploaded: ["追加した曲", (t) => !t.removed && t.uploaded], removed: ["削除した曲", (t) => t.removed] } },
+      uploaded: ["追加した曲", (t) => !t.removed && t.uploaded], removed: ["ファイルが残っている削除済みの曲", (t) => t.removed] } },
   albums: { label: "アルバム", editor: "album", items: () => [...cat.albums.values()],
     text: (a) => `${a.name} ${a.artist}`, id: (a) => a.name, art: (a) => a.art, name: (a) => a.name, sub: (a) => `${a.artist}、${a.tracks.length}曲`,
     filters: { all: ["すべて", () => true], edited: ["変更したアルバム", (a) => a.tracks.some(edited)], noart: ["ジャケットなし", (a) => !a.art] } },
@@ -455,7 +468,8 @@ const kept = {}; // search text and filter of each list, for coming back from an
 export function admin(tab = "tracks", id) {
   if (!store.admin) return [empty("管理者だけが使えるページです。")];
   if (id !== undefined) return { track: editTrack, album: editAlbum, artist: editArtist }[tab]?.(id) ?? null;
-  const heading = [h("h1", null, "管理"), tabs([...Object.entries(LISTS).map(([k, l]) => [l.label, `#/admin/${k}`]), ["曲を追加", "#/admin/add"]], `#/admin/${tab}`)];
+  const heading = [h("h1", null, "管理"), tabs([...Object.entries(LISTS).map(([k, l]) => [l.label, `#/admin/${k}`]), ["曲を追加", "#/admin/add"]], `#/admin/${tab}`), usage];
+  measure();
   if (tab === "add") return [...heading, drop, adding];
   const list = LISTS[tab];
   if (!list) return null;

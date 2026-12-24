@@ -10,6 +10,7 @@ import * as adminGuard from "../functions/api/admin/_middleware.js";
 import * as adminArtist from "../functions/api/admin/artist.js";
 import * as adminImages from "../functions/api/admin/images.js";
 import * as adminSongs from "../functions/api/admin/songs.js";
+import * as adminStorage from "../functions/api/admin/storage.js";
 import * as adminTracks from "../functions/api/admin/tracks.js";
 import * as edits from "../functions/api/edits.js";
 import * as art from "../functions/art/u/[file].js";
@@ -47,7 +48,7 @@ async function call(method, path, { body, cookie, origin = "https://x" } = {}) {
   const [, , head, tail] = url.pathname.split("/");
   const [mod, params] = {
     auth: tail === "github" ? [github, {}] : [auth, { action: tail }], me: [me, {}], likes: [likes, {}], plays: [plays, {}], ranking: [ranking, {}],
-    edits: [edits, {}], months: [months, {}], songs: [songs, {}], admin: [{ artist: adminArtist, images: adminImages, songs: adminSongs, tracks: adminTracks }[tail], {}],
+    edits: [edits, {}], months: [months, {}], songs: [songs, {}], admin: [{ artist: adminArtist, images: adminImages, songs: adminSongs, storage: adminStorage, tracks: adminTracks }[tail], {}],
     playlists: [playlists, { id: tail && [tail] }],
   }[head] ?? [media, {}];
   const request = new Request(url, { method, body: body instanceof FormData || body instanceof Blob ? body : body && JSON.stringify(body), headers: { origin, ...(cookie && { cookie }) } });
@@ -242,11 +243,13 @@ test("pictures: listed from the bucket, only JPEGs are stored, and they are serv
   assert.equal((await art.onRequestGet({ env, params: { file: "../library.json" } })).status, 404);
 });
 
-test("songs: added with their file, taken out, put back, and deleted for good only when taken out", async () => {
+test("songs: added with their file, and deleted with everything that belongs to them", async () => {
   const cookie = await join("aa");
-  const files = new Map([["old.mp3", 1]]);
+  const library = { tracks: [{ key: "old.mp3", lrc: "old.lrc", mv: "both.mp4" }, { key: "stays.mp3", lrc: null, mv: "both.mp4" }] };
+  const files = new Map(["old.mp3", "old.lrc", "both.mp4", "stays.mp3", "library.json"].map((k) => [k, 1]));
   env.MUSIC = {
-    put: async (key, body, { httpMetadata }) => files.set(key, httpMetadata.contentType), head: async (key) => files.get(key) ?? null,
+    get: async () => ({ json: async () => library }), list: async () => ({ objects: [...files.keys()].map((key) => ({ key, size: 10 })), truncated: false }),
+    put: async (key, body, options) => files.set(key, options?.httpMetadata.contentType), head: async (key) => files.get(key) ?? null,
     delete: async (keys) => keys.forEach((k) => files.delete(k)),
   };
   const songs = (method, query = "", body) => call(method, `/api/admin/songs${query}`, { cookie, body });
@@ -270,18 +273,32 @@ test("songs: added with their file, taken out, put back, and deleted for good on
   assert.ok(added.added > 0);
   assert.deepEqual({ ...added, added: 0 }, { key, title: "T", artist: "A", album: "Unknown", duration: 12.5, year: 2020, art: null, lrc, added: 0 });
 
-  const wipe = (k) => songs("DELETE", `?key=${encodeURIComponent(k)}`);
+  const wipe = (...keys) => songs("DELETE", "", { keys });
   const edit = (k, removed) => call("PATCH", "/api/admin/tracks", { cookie, body: { edits: [{ key: k, patch: { removed } }] } });
-  assert.equal((await wipe(key)).status, 404); // still in the library
-  assert.equal((await edit(key, "yes")).status, 400);
-  await edit(key, true);
-  await edit("old.mp3", true);
-  assert.deepEqual((await listed()).tracks, { [key]: { removed: true }, "old.mp3": { removed: true } });
-  assert.equal((await wipe("old.mp3")).status, 404); // files from library.json always stay
-  await edit("old.mp3", null);
-  assert.equal((await wipe(key)).status, 200);
-  assert.deepEqual([...files.keys()], ["old.mp3"]);
-  assert.deepEqual(await listed(), { tracks: {}, artists: {}, songs: [] });
+  const stored = async () => (await call("GET", "/api/admin/storage", { cookie })).data.bytes;
+  const covers = ["u/aaaaaaaaaaaaaaaa", "u/bbbbbbbbbbbbbbbb"]; // the second is also an artist's photo
+  for (const id of covers) files.set(`ame-music/art/${id.slice(2)}-512.jpg`, 1);
+  const patch = (k, change) => call("PATCH", "/api/admin/tracks", { cookie, body: { edits: [{ key: k, patch: change }] } });
+  await patch(key, { art: covers[0] });
+  await patch("old.mp3", { art: covers[1], removed: true });
+  await call("PATCH", "/api/admin/artist", { cookie, body: { name: "A", edit: { photo: covers[1] } } });
+  await call("POST", "/api/likes", { cookie, body: { kind: "track", id: "old.mp3", on: true } });
+  assert.equal(await stored(), 90);
+
+  for (const [keys, status] of [[["library.json"], 404], [["both.mp4"], 404], [[], 404], [[1], 400]]) assert.equal((await wipe(...keys)).status, status, JSON.stringify(keys));
+  assert.equal(files.size, 9);
+  const working = env.MUSIC.delete;
+  env.MUSIC.delete = async () => { throw new Error("R2 is down"); };
+  await assert.rejects(wipe(key));
+  env.MUSIC.delete = working;
+  assert.equal((await listed()).songs.length, 1); // still there, to try again
+  assert.equal((await wipe(key, "old.mp3")).status, 200);
+  assert.deepEqual([...files.keys()], ["both.mp4", "stays.mp3", "library.json", "ame-music/art/bbbbbbbbbbbbbbbb-512.jpg"]);
+  assert.equal(await stored(), 40);
+  assert.deepEqual(await listed(), { tracks: { "old.mp3": { gone: true } }, artists: { A: { photo: covers[1] } }, songs: [] });
+  assert.deepEqual((await call("GET", "/api/me", { cookie })).data.likes, []);
+  await patch("old.mp3", { removed: null });
+  assert.deepEqual((await listed()).tracks, { "old.mp3": { gone: true } }); // nothing brings it back
 });
 
 test("months: each member's own most played songs, by the date in Japan", async () => {

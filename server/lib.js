@@ -19,6 +19,18 @@ export async function body(request) {
 
 export const isKey = (key) => typeof key === "string" && key.length > 0 && key.length <= 1024;
 
+/** Every file in the bucket, with its key and size. */
+export async function listFiles(env) {
+  const files = [];
+  let cursor;
+  do {
+    const page = await env.MUSIC.list({ cursor });
+    files.push(...page.objects);
+    cursor = page.truncated ? page.cursor : undefined;
+  } while (cursor);
+  return files;
+}
+
 /** Id of a picture: a file in public/art ("artist-..." for photos), or "u/..." for one added on the admin page. */
 export const isArt = (v) => typeof v === "string" && /^(u\/|artist-)?[0-9a-f]{16}$/.test(v);
 

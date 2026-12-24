@@ -1,4 +1,4 @@
-import { body, fail, json, randomHex } from "../../../server/lib.js";
+import { body, fail, isKey, json, randomHex } from "../../../server/lib.js";
 import { FIELDS } from "./tracks.js";
 
 const TYPES = { mp3: "audio/mpeg", m4a: "audio/mp4", flac: "audio/flac", ogg: "audio/ogg", opus: "audio/ogg", wav: "audio/wav" };
@@ -27,18 +27,43 @@ export async function onRequestPost({ request, env }) {
   return json({});
 }
 
-/** Deletes the file too. Only for songs added here, and only after they were taken out of the library. */
+/** Deletes songs for good, with their sound, lyrics, video and a cover that nothing else uses. */
 export async function onRequestDelete({ request, env }) {
-  const key = new URL(request.url).searchParams.get("key") ?? "";
-  const found = await env.DB.prepare(
-    "SELECT 1 FROM songs s JOIN track_edits e ON e.key = s.key WHERE s.key = ? AND e.data ->> '$.removed' = 1",
-  ).bind(key).first();
-  if (!found) return fail(404, "完全に削除できる曲ではありません");
-  await env.MUSIC.delete([key, lyricsOf(key)]);
-  await env.DB.batch([
-    env.DB.prepare("DELETE FROM songs WHERE key = ?").bind(key),
-    env.DB.prepare("DELETE FROM track_edits WHERE key = ?").bind(key),
-    env.DB.prepare("DELETE FROM likes WHERE kind = 'track' AND id = ?").bind(key),
+  const { keys } = await body(request);
+  if (!Array.isArray(keys) || keys.length > 2000 || !keys.every(isKey)) return fail(400, "削除する曲が正しくありません");
+  const list = JSON.stringify(keys);
+  const within = "IN (SELECT value FROM json_each(?))";
+  const [added, covers] = await env.DB.batch([
+    env.DB.prepare(`SELECT data FROM songs WHERE key ${within} AND data ->> '$.spotify' IS NULL`).bind(list),
+    env.DB.prepare(`SELECT data ->> '$.art' AS id FROM songs WHERE key ${within} UNION SELECT data ->> '$.art' FROM track_edits WHERE key ${within}`).bind(list, list),
   ]);
+  const library = await env.MUSIC.get(env.LIBRARY_KEY ?? "library.json");
+  if (!library) return fail(404, "曲の一覧が見つかりません");
+  const { tracks } = await library.json();
+  const chosen = new Set(keys);
+  const listed = tracks.filter((t) => chosen.has(t.key));
+  const songs = [...listed, ...added.results.map((r) => JSON.parse(r.data))];
+  if (!songs.length) return fail(404, "この曲はもう削除されています");
+
+  const filesOf = (t) => [t.key, t.lrc, t.mv].filter(Boolean);
+  const needed = new Set(tracks.filter((t) => !chosen.has(t.key)).flatMap(filesOf));
+  // The files go first: if anything fails after that, the song is still listed and can be deleted again.
+  await deleteFiles(env, songs.flatMap(filesOf).filter((f) => !needed.has(f)));
+  const deleted = JSON.stringify(songs.map((t) => t.key));
+  const results = await env.DB.batch([
+    env.DB.prepare(`DELETE FROM songs WHERE key ${within}`).bind(deleted),
+    env.DB.prepare(`DELETE FROM track_edits WHERE key ${within}`).bind(deleted),
+    env.DB.prepare(`DELETE FROM likes WHERE kind = 'track' AND id ${within}`).bind(deleted),
+    // library.json still names these, so remember that they are gone.
+    env.DB.prepare(`INSERT OR REPLACE INTO track_edits (key, data) SELECT value, '{"gone":true}' FROM json_each(?)`).bind(JSON.stringify(listed.map((t) => t.key))),
+    env.DB.prepare("SELECT data ->> '$.art' AS id FROM songs UNION SELECT data ->> '$.art' FROM track_edits UNION SELECT edit ->> '$.photo' FROM artists"),
+  ]);
+  const used = new Set(results.at(-1).results.map((r) => r.id));
+  const unused = covers.results.map((r) => r.id).filter((id) => id?.startsWith("u/") && !used.has(id));
+  await deleteFiles(env, unused.flatMap((id) => ["112", "400", "512"].map((size) => `ame-music/art/${id.slice(2)}-${size}.jpg`)));
   return json({});
+}
+
+async function deleteFiles(env, files) {
+  for (let i = 0; i < files.length; i += 1000) await env.MUSIC.delete(files.slice(i, i + 1000)); // R2 takes 1000 at a time
 }

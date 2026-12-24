@@ -29,10 +29,10 @@ export async function reload() {
   dispatchEvent(new Event("hashchange"));
 }
 
-/** Takes songs out of the library for everybody. Resolves to whether that happened. */
+/** Deletes songs and their files in R2, for everybody. Resolves to whether that happened. */
 export async function removeTracks(tracks, what) {
-  if (!await ask(`${what}を削除しますか？全員の画面から消えます。管理画面の「削除した曲」から元に戻せます。`, "削除")) return false;
-  await api("admin/tracks", "PATCH", { edits: tracks.map((t) => ({ key: t.key, patch: { removed: true } })) });
+  if (!await ask(`${what}を削除しますか？全員の画面から消え、R2にある曲、歌詞、MVのファイルも消えます。元に戻せません。`, "完全に削除")) return false;
+  await api("admin/songs", "DELETE", { keys: tracks.map((t) => t.key) });
   await reload();
   toast("削除しました");
   return true;

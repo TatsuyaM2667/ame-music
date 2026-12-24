@@ -22,7 +22,10 @@ export function buildCatalog({ tracks: files, artists: images = {} }, edits = { 
   const albums = new Map();
   const artists = new Map();
   for (const t of files) {
-    if (t.uploaded && !uploaded.has(t.key)) continue; // deleted for good since the last build
+    if (edits.tracks[t.key]?.gone || (t.uploaded && !uploaded.has(t.key))) { // deleted for good
+      t.removed = true; // for the play queue
+      continue;
+    }
     // The same objects are updated on every build, so the play queue shows edits too.
     t.orig ??= { title: t.title, artist: t.artist, album: t.album, art: t.art, no: t.no, year: t.year, removed: undefined };
     Object.assign(t, t.orig, edits.tracks[t.key]);
