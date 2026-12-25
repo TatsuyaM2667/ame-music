@@ -74,6 +74,22 @@ export function accepts(song, report) {
   return report.track === song.apple && (song.preview || !report.signedOut);
 }
 
+/** What the user can do about an error of Apple's player. */
+export const advice = (reason) =>
+  ["MEDIA_LICENSE", "MEDIA_KEY", "MEDIA_SESSION", "MEDIA_CERTIFICATE", "WIDEVINE_CDM_EXPIRED"].includes(reason) ? "ブラウザがApple Musicの再生許可を得られませんでした。ブラウザを最新版に更新してください（Zenは1.28以降）"
+    : reason === "NOT_FOUND" || reason.startsWith("CONTENT_") ? "この曲はApple Musicで再生できません"
+      : reason === "SUBSCRIPTION_ERROR" ? "Apple Musicの加入状況を確認してください"
+        : reason === "DEVICE_LIMIT" ? "ほかの機器でApple Musicを再生中です" : `Apple Musicでエラーが起きました（${reason}）`;
+
+const notes = []; // for the record that the user can copy
+const note = (text) => {
+  notes.push(`${new Date().toLocaleTimeString("ja-JP")} ${text}`);
+  if (notes.length > 50) notes.shift();
+};
+export const record = () => [navigator.userAgent, `再生に使うサービス: ${saved("source", "apple")}`,
+  ...["apple", "spotify"].map((s) => `${NAMES[s]}: ${!webs[s] ? "つながっていません" : `${webs[s].signedOut ? "ログインしていません" : "ログイン済み"}、${webs[s].clicked ? "音の許可あり" : "音の許可なし"}、${webs[s].playing ? "再生中" : "停止中"}`}`),
+  "", ...(notes.length ? notes : ["エラーの記録はありません"])].join("\n");
+
 let turn = 0;
 /** Tries the services one after the other: the chosen one, the other one, and at last Apple's 90 seconds for those without a login. */
 player.addEventListener("order", async () => {
@@ -86,10 +102,13 @@ player.addEventListener("order", async () => {
   const ways = phone ? [] : source === "spotify" ? ["spotify", "apple"] : ["apple", "spotify"];
   for (const way of [...ways, "preview"]) {
     song.preview = way === "preview";
+    if (song.preview && !webs.apple?.signedOut && webs.apple?.error?.id === song.apple) break; // it would only fail again
     song.by = way === "spotify" ? "spotify" : "apple";
     await (way === "spotify" ? askSpotify : askApple)(song, over);
     if (over()) return;
   }
+  note(`${song.title} / ${song.artist}: どのサービスでも再生できませんでした`);
+  if (webs.apple?.error?.id === song.apple) return toast(advice(webs.apple.error.reason));
   toast(phone ? (webs.apple ? "Apple Musicで再生できませんでした。アカウントの画面で、再生に使うアプリを選べます" : "Apple Musicにつながりません。通信状況を確認してください")
     : Object.keys(webs).length ? "再生できませんでした。ブラウザのApple MusicかSpotifyのタブを確認してください" : "ブラウザにつながりません。アカウントの画面から、拡張機能を入れてください");
 });
@@ -101,13 +120,16 @@ const nudge = (i, service) => {
 
 /** Asks until the song plays: the web player may have to load first. */
 async function askApple(song, over) {
-  const useless = () => !song.preview && webs.apple?.signedOut;
+  const before = webs.apple?.error?.at; // an earlier try
+  const refused = () => webs.apple?.error?.id === song.apple && webs.apple.error.at !== before;
+  const useless = () => refused() || (!song.preview && webs.apple?.signedOut);
   for (let i = 0; i < (phone ? 10 : 5) && !useless(); i++) {
     order("Open", song.apple);
     nudge(i, "apple");
     for (let n = 0; n < 12 && !over() && !useless(); n++) await wait(250);
     if (over()) return;
   }
+  if (refused() && !song.preview) toast(`${advice(webs.apple.error.reason)}${phone ? "" : "。Spotifyで探します"}`);
   if (useless() && webs.apple.playing) order("Pause", song.apple); // the preview that started meanwhile
 }
 
@@ -162,6 +184,7 @@ addEventListener("ame-web", ({ detail }) => {
     const report = { service: "apple", ...JSON.parse(detail) }, before = webs[report.service];
     if (report.title === undefined) delete webs[report.service]; // its tab was closed
     else webs[report.service] = report;
+    if (report.error && report.error.at !== before?.error?.at) note(`Apple Music ${report.error.id}: ${report.error.reason} ${report.error.text}`);
     if (report.ended && !before?.ended && player.current?.as === report.track) {
       take(players);
       return player.next(true);

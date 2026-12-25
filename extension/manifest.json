@@ -1,7 +1,7 @@
 {
   "manifest_version": 2,
   "name": "AME Music",
-  "version": "3.0",
+  "version": "3.1",
   "description": "Lets the AME Music desktop app play songs in this browser's Apple Music or Spotify tab.",
   "browser_specific_settings": { "gecko": { "id": "spotify@ame-music.pages.dev", "strict_min_version": "128.0" } },
   "permissions": ["https://music.apple.com/*", "https://open.spotify.com/*"],

@@ -7,7 +7,7 @@ globalThis.document = { getElementById: () => new EventTarget() };
 globalThis.addEventListener = () => {};
 globalThis.setInterval = () => {}; // its clock would keep the test running
 globalThis.fetch = async () => new Response(Uint8Array.of(0, 97, 115, 109, 1, 0, 0, 0), { headers: { "content-type": "application/wasm" } }); // an empty module
-const { accepts, choose, merge, withWeb } = await import("../public/remote.js");
+const { accepts, advice, choose, merge, withWeb } = await import("../public/remote.js");
 
 const reply = (data, status = 200) => async (url) => (reply.url = url, new Response(JSON.stringify(data), { status }));
 
@@ -63,6 +63,12 @@ test("findLyrics: timed before plain, another spelling only for the same song an
   assert.equal(await findLyrics(song, answer(null, [{ ...near, trackName: "別の歌", syncedLyrics: "[00:01.00]z" }, near])), "[00:02.00]y");
   assert.equal(await findLyrics(song, answer(null, [{ ...near, duration: 140 }])), "y"); // the words fit, the times do not
   assert.equal(await findLyrics({ title: "a video", artist: "" }, () => assert.fail("asked without an artist")), null);
+});
+
+test("advice: a refused licence is the browser's fault, a missing song is not", () => {
+  assert.match(advice("MEDIA_LICENSE"), /ブラウザを最新版/);
+  assert.match(advice("NOT_FOUND"), /この曲は/);
+  assert.match(advice("SOMETHING"), /SOMETHING/);
 });
 
 test("serviceOf", () => {

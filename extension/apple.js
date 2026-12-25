@@ -8,6 +8,7 @@
 
   let own = {}; // the song the app asked for last: its id, and the id it got here
   let opening = "";
+  let error = null; // why the song that was asked for does not play
   let track = ""; // stays when a song is over, although MusicKit forgets it then
 
   function read() {
@@ -20,7 +21,7 @@
       playing: SOUNDING.includes(m.playbackState), ended: OVER.includes(m.playbackState),
       position: document.getElementById("apple-music-player")?.currentTime ?? m.currentPlaybackTime, // MusicKit counts whole seconds
       duration: m.currentPlaybackDuration, canSeek: true, track,
-      signedOut: !m.isAuthorized, clicked: navigator.userActivation?.hasBeenActive ?? true,
+      signedOut: !m.isAuthorized, clicked: navigator.userActivation?.hasBeenActive ?? true, error,
     };
   }
 
@@ -35,11 +36,18 @@
     postMessage({ ameReport: state }, location.origin);
   }
 
+  function failed(e) {
+    if (e?.name === "AbortError") return; // another song took its place
+    error = { id: opening || own.id, reason: String(e?.reason ?? e?.name ?? e), text: String(e?.message ?? "").split("\n")[0].slice(0, 200), at: Date.now() };
+    report();
+  }
+
   async function open(id) {
     const m = kit();
     if (!m || opening === id || !/^\d{1,20}$/.test(id)) return;
     if (own.id === id && m.nowPlayingItem?.id === own.as && !OVER.includes(m.playbackState)) return m.play();
     opening = id;
+    error = null;
     try {
       m.autoplayEnabled = false; // or it goes on with songs of its own choice
       m.repeatMode = 0;
@@ -47,6 +55,8 @@
       if (opening !== id) return; // another song was asked for meanwhile
       own = { id, as: m.queue.items[0]?.id };
       await m.play();
+    } catch (e) {
+      failed(e);
     } finally {
       if (opening === id) opening = "";
     }
@@ -71,6 +81,7 @@
     if (!m) return;
     clearInterval(start);
     for (const event of ["playbackStateDidChange", "nowPlayingItemDidChange", "authorizationStatusDidChange"]) m.addEventListener(event, report);
+    m.addEventListener("mediaPlaybackError", failed); // the licence of a song is refused after play() has returned
     setInterval(report, 500); // jumps in the song, and a report for an app that has just started
     report();
   }, 200);

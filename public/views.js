@@ -3,7 +3,7 @@ import { buildCatalog, preferOwn, station, tally, unowned } from "./catalog.js";
 import { lookUp } from "./wiki.js";
 import { watch } from "./mv.js";
 import { bridge, phone, player, save, saved } from "./player.js";
-import { control, others } from "./remote.js";
+import { control, others, record } from "./remote.js";
 import { SERVICES, findAlbum, findAlbumByName, findArtist, findMusic, sameAlbum, topSongs } from "./services.js";
 import { api, attempt, goToGithub, store } from "./store.js";
 import { fmtTime, search as match } from "./wasm.js";
@@ -718,8 +718,9 @@ async function account() {
         h("p.hint", null, "AMEの中で最後まで聴くにはApple Musicへのログインが必要です。ログインはAppleのページで行います。うまくいかないときは、上でアプリを選んでください。"),
         h("div.actions", null, button("Apple Musicを開いてログイン", null, () => bridge.postMessage("apple")),
           button("不具合の記録をコピー", null, () => bridge.postMessage("log")))]
-        : [h("p.hint", null, "ログイン済みのブラウザのタブで再生します。拡張機能を一度入れてください（ZenなどFirefox系）。Spotifyには3.0から対応したので、前のものを入れた場合も入れ直してください。"),
-          h("a.btn", { href: "/ame-apple.xpi" }, "ブラウザに拡張機能を入れる")]))),
+        : [h("p.hint", null, "ログイン済みのブラウザのタブで再生します。拡張機能を一度入れてください（ZenなどFirefox系）。前のものを入れた場合も入れ直してください（最新は3.1）。"),
+          h("div.actions", null, h("a.btn", { href: "/ame-apple.xpi" }, "ブラウザに拡張機能を入れる"),
+            button("不具合の記録をコピー", null, () => attempt(async () => { await navigator.clipboard.writeText(record()); toast("不具合の記録をコピーしました"); })))]))),
     streaming(),
     store.admin && h("p.phone-only", null, h("a.btn", { href: "#/admin" }, "管理画面を開く")),
     button("ログアウト", null, () => attempt(async () => { await api("auth/logout", "POST"); store.dispatchEvent(new Event("signed-out")); })),
