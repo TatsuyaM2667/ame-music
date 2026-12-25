@@ -1,0 +1,28 @@
+<manifest xmlns:android="http://schemas.android.com/apk/res/android">
+  <uses-permission android:name="android.permission.FOREGROUND_SERVICE" />
+  <uses-permission android:name="android.permission.FOREGROUND_SERVICE_MEDIA_PLAYBACK" />
+  <uses-permission android:name="android.permission.WAKE_LOCK" />
+  <application>
+    <service android:name=".AmeService" android:exported="false" android:foregroundServiceType="mediaPlayback" />
+    <receiver android:name=".PlayerWidget" android:exported="false" android:label="@string/ame_widget_player">
+      <intent-filter><action android:name="android.appwidget.action.APPWIDGET_UPDATE" /></intent-filter>
+      <meta-data android:name="android.appwidget.provider" android:resource="@xml/widget_player_info" />
+    </receiver>
+    <receiver android:name=".MiniWidget" android:exported="false" android:label="@string/ame_widget_mini">
+      <intent-filter><action android:name="android.appwidget.action.APPWIDGET_UPDATE" /></intent-filter>
+      <meta-data android:name="android.appwidget.provider" android:resource="@xml/widget_mini_info" />
+    </receiver>
+    <receiver android:name=".LyricsWidget" android:exported="false" android:label="@string/ame_widget_lyrics">
+      <intent-filter><action android:name="android.appwidget.action.APPWIDGET_UPDATE" /></intent-filter>
+      <meta-data android:name="android.appwidget.provider" android:resource="@xml/widget_lyrics_info" />
+    </receiver>
+    <receiver android:name=".PicksWidget" android:exported="false" android:label="@string/ame_widget_picks">
+      <intent-filter><action android:name="android.appwidget.action.APPWIDGET_UPDATE" /></intent-filter>
+      <meta-data android:name="android.appwidget.provider" android:resource="@xml/widget_picks_info" />
+    </receiver>
+    <receiver android:name=".ChartWidget" android:exported="false" android:label="@string/ame_widget_chart">
+      <intent-filter><action android:name="android.appwidget.action.APPWIDGET_UPDATE" /></intent-filter>
+      <meta-data android:name="android.appwidget.provider" android:resource="@xml/widget_chart_info" />
+    </receiver>
+  </application>
+</manifest>

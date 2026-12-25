@@ -316,16 +316,16 @@ test("months: each member's own most played songs, by the date in Japan", async 
   assert.equal(data.length, 53); // 50 a month at most
 });
 
-test("songs from Spotify: any member can have one remembered, but only with plain names and Apple's covers", async () => {
+test("songs from Apple Music: any member can have one remembered, but only with plain names and Apple's covers", async () => {
   const cookie = await join("aa");
-  const song = { spotify: "7ovUcF5uHTBRzUpB6ZOmvt", title: "T", artist: "A", album: "", duration: 213, art: "https://is1-ssl.mzstatic.com/image/thumb/a/512x512bb.jpg" };
+  const song = { apple: "1528119630", title: "T", artist: "A", album: "", duration: 213, art: "https://is1-ssl.mzstatic.com/image/thumb/a/512x512bb.jpg" };
   const send = (change) => call("POST", "/api/songs", { cookie, body: { ...song, ...change } });
-  for (const bad of [{ spotify: "../x" }, { spotify: undefined }, { title: " " }, { artist: 1 }, { duration: "1" }, { art: "https://evil.example/a.jpg" }, { art: "javascript:1" }, { album: "x".repeat(301) }]) {
+  for (const bad of [{ apple: "../x" }, { apple: 1528119630 }, { apple: undefined }, { title: " " }, { artist: 1 }, { duration: "1" }, { art: "https://evil.example/a.jpg" }, { art: "javascript:1" }, { album: "x".repeat(301) }]) {
     assert.equal((await send(bad)).status, 400, JSON.stringify(bad));
   }
   assert.equal((await send({})).status, 200);
   assert.equal((await send({ title: "other", art: null })).status, 200); // the first names stay
   const [kept, ...more] = (await call("GET", "/api/edits", { cookie })).data.songs;
   assert.equal(more.length, 0);
-  assert.deepEqual({ ...kept, added: 0 }, { key: "spotify:7ovUcF5uHTBRzUpB6ZOmvt", ...song, added: 0 });
+  assert.deepEqual({ ...kept, added: 0 }, { key: "apple:1528119630", ...song, added: 0 });
 });

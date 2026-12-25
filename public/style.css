@@ -398,17 +398,35 @@ dialog input { width: 100%; height: 44px; margin-top: 16px; padding: 0 12px; bor
   .chart li:first-child .thumb { width: 96px; height: 96px; }
   .chart li:first-child .name { font-size: 19px; }
   .chart li:first-child .rank { font-size: 40px; }
-  .player { grid-area: 2 / 1; grid-template-columns: minmax(0, 1fr) auto; gap: 0 8px; padding: 0 10px 4px 0; }
+  .player { grid-area: 2 / 1; position: relative; grid-template-columns: minmax(0, 1fr) auto; gap: 0; padding: 0 8px 0 0; }
+  .idle .player { display: none; }
   .np-wrap { justify-content: space-between; }
   .np { flex: 1; }
   .np .thumb { width: 60px; height: 60px; }
-  .center { grid-column: 1 / -1; order: 3; padding-left: 10px; }
-  #toast { left: var(--pad); bottom: 220px; }
+  .controls { gap: 0; }
+  .controls .round { width: 48px; height: 48px; }
+  /* One row while browsing: the song, play and next, with the progress as a line on top. */
+  .app:not(:has(#np-view:not([hidden]))) :is(#shuffle, #prev, #mode, .right, #cur, #dur) { display: none; }
+  .app:not(:has(#np-view:not([hidden]))) #play .icon { width: 28px; height: 28px; }
+  .app:not(:has(#np-view:not([hidden]))) .progress { position: absolute; top: -1px; left: 0; max-width: none; pointer-events: none; }
+  .app:not(:has(#np-view:not([hidden]))) #seek { height: 2px; }
+  .app:not(:has(#np-view:not([hidden]))) #seek::-webkit-slider-thumb { visibility: hidden; }
+  .app:not(:has(#np-view:not([hidden]))) #seek::-moz-range-thumb { visibility: hidden; }
+  /* Everything once the song is open, and the menu makes room. */
+  .app:has(#np-view:not([hidden])) .obi { display: none; }
+  .app:has(#np-view:not([hidden])) .player { padding: 10px 14px calc(18px + env(safe-area-inset-bottom, 0px)); }
+  .app:has(#np-view:not([hidden])) .center { grid-column: 1 / -1; order: 3; }
+  .app:has(#np-view:not([hidden])) .np .thumb { display: none; }
+  .app:has(#np-view:not([hidden])) .controls { width: 100%; max-width: 420px; justify-content: space-between; margin: 6px 0; }
+  .app:has(#np-view:not([hidden])) #play .icon { width: 44px; height: 44px; }
+  .np-close, .np-view #viz-btn { top: calc(14px + env(safe-area-inset-top, 0px)); }
+  .grabber { margin-top: env(safe-area-inset-top, 0px); }
+  #toast { left: var(--pad); right: var(--pad); bottom: calc(130px + env(safe-area-inset-bottom, 0px)); }
   .login { grid-template-columns: 44px 1fr; }
   .login .obi > b { font-size: 19px; }
   .login form { margin-left: 0; }
   .big-art { width: min(74vw, 40dvh); }
-  .has-lyrics { flex-direction: column; gap: 8px; padding: 56px 16px 0; }
+  .has-lyrics { flex-direction: column; gap: 8px; padding: calc(56px + env(safe-area-inset-top, 0px)) 16px 0; }
   .has-lyrics .np-info { flex-direction: row; gap: 14px; width: 100%; text-align: left; }
   .has-lyrics .big-art { width: 72px; border-radius: 8px; font-size: 28px; }
   .has-lyrics .np-text { max-width: none; }

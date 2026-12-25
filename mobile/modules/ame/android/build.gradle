@@ -1,0 +1,29 @@
+plugins {
+  id 'com.android.library'
+  id 'expo-module-gradle-plugin'
+}
+
+group = 'io.github.tatsuyam2667.ame'
+version = '1.0.0'
+
+android {
+  namespace 'io.github.tatsuyam2667.ame'
+  defaultConfig {
+    // -PameSite=http://10.0.2.2:8788/ shows a site that runs on this computer.
+    resValue 'string', 'ame_site', findProperty('ameSite') ?: 'https://ame-music.pages.dev/'
+  }
+  buildFeatures { resValues true }
+}
+
+// The script that plays Apple Music is the one of the browser add-on.
+def copyApple = tasks.register('copyApple', Copy) {
+  from '../../../../extension/apple.js'
+  into layout.buildDirectory.dir('ame-assets')
+}
+android.sourceSets.main.assets.srcDir layout.buildDirectory.dir('ame-assets').get().asFile
+tasks.configureEach { if (it.name ==~ /(merge|package|generate|lint).*(Assets|Lint|LintModel).*/) it.dependsOn copyApple }
+
+dependencies {
+  implementation 'androidx.core:core-ktx:1.15.0'
+  implementation 'androidx.webkit:webkit:1.14.0'
+}

@@ -34,7 +34,7 @@ export async function onRequestDelete({ request, env }) {
   const list = JSON.stringify(keys);
   const within = "IN (SELECT value FROM json_each(?))";
   const [added, covers] = await env.DB.batch([
-    env.DB.prepare(`SELECT data FROM songs WHERE key ${within} AND data ->> '$.spotify' IS NULL`).bind(list),
+    env.DB.prepare(`SELECT data FROM songs WHERE key ${within} AND data ->> '$.apple' IS NULL`).bind(list),
     env.DB.prepare(`SELECT data ->> '$.art' AS id FROM songs WHERE key ${within} UNION SELECT data ->> '$.art' FROM track_edits WHERE key ${within}`).bind(list, list),
   ]);
   const library = await env.MUSIC.get(env.LIBRARY_KEY ?? "library.json");

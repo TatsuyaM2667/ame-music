@@ -3,7 +3,7 @@
 ZIG ?= zig
 ODIN ?= odin
 
-all: public/wasm/search.wasm public/wasm/player.wasm public/ame-spotify.xpi
+all: public/wasm/search.wasm public/wasm/player.wasm public/ame-apple.xpi
 
 public/wasm/search.wasm: src/zig/search.zig
 	mkdir -p public/wasm
@@ -13,8 +13,8 @@ public/wasm/player.wasm: src/odin/player.odin
 	mkdir -p public/wasm
 	$(ODIN) build src/odin -target:freestanding_wasm32 -build-mode:exe -o:size -no-entry-point -default-to-nil-allocator -out:$@
 
-# Browser add-on that lets the desktop app use Spotify's web player.
-public/ame-spotify.xpi: $(wildcard extension/*)
+# Browser add-on that lets the desktop app use Apple Music's web player.
+public/ame-apple.xpi: $(wildcard extension/*)
 	rm -f $@
 	cd extension && zip -qX ../$@ *
 
@@ -40,6 +40,10 @@ install-app: app
 uninstall-app:
 	rm -f $(DESTDIR)$(PREFIX)/bin/ame-music $(SHARE)/applications/$(APP).desktop $(SHARE)/icons/hicolor/scalable/apps/$(APP).svg
 
+# Android app, see mobile/. Ends up in build/ame-music.apk.
+apk:
+	mobile/build.sh
+
 test:
 	$(ZIG) test src/zig/search.zig
 	$(ZIG) test native/main.zig
@@ -49,4 +53,4 @@ test:
 deploy: all
 	npx wrangler pages deploy public --project-name ame-music
 
-.PHONY: all app install-app uninstall-app test deploy
+.PHONY: all app install-app uninstall-app apk test deploy

@@ -15,7 +15,7 @@ const group = (map, key, make) => map.get(key) ?? map.set(key, make()).get(key);
 export function buildCatalog({ tracks: files, artists: images = {} }, edits = { tracks: {}, artists: {}, songs: [] }) {
   const known = new Set(files.map((t) => t.key));
   const uploaded = new Set(edits.songs?.map((s) => s.key));
-  files.push(...(edits.songs ?? []).filter((s) => !known.has(s.key)).map((s) => ({ ...s, [s.spotify ? "kept" : "uploaded"]: true })));
+  files.push(...(edits.songs ?? []).filter((s) => !known.has(s.key)).map((s) => ({ ...s, [s.apple ? "kept" : "uploaded"]: true })));
   const tracks = [];
   const removed = [];
   const byKey = new Map();
@@ -30,7 +30,7 @@ export function buildCatalog({ tracks: files, artists: images = {} }, edits = { 
     t.orig ??= { title: t.title, artist: t.artist, album: t.album, art: t.art, no: t.no, year: t.year, removed: undefined };
     Object.assign(t, t.orig, edits.tracks[t.key]);
     t.artists = splitArtists(t.artist);
-    if (t.spotify) { // known for likes, playlists and history, but not one of our files
+    if (t.apple) { // known for likes, playlists and history, but not one of our files
       byKey.set(t.key, t);
       continue;
     }

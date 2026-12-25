@@ -1,4 +1,4 @@
-//! Spotify's web player in the user's browser. The add-on in extension/ connects here and speaks for that tab.
+//! Apple Music's web player in the user's browser. The add-on in extension/ connects here and speaks for that tab.
 //! Its reports go to the page as "ame-web" events; "" means that the browser is gone.
 
 const std = @import("std");
@@ -15,6 +15,8 @@ extern fn soup_websocket_connection_send_text(c: Ptr, text: Str) void;
 extern fn soup_websocket_connection_close(c: Ptr, code: c_ushort, why: ?Str) void;
 extern fn g_bytes_get_data(b: Ptr, len: *usize) ?[*]const u8;
 extern fn g_signal_connect_data(p: Ptr, name: Str, run: *const anyopaque, data: Opt, destroy: Opt, flags: c_int) c_ulong;
+extern fn g_get_monotonic_time() i64;
+extern fn g_app_info_launch_default_for_uri(uri: Str, context: Opt, err: Opt) c_int;
 extern fn g_object_ref(p: Ptr) Ptr;
 extern fn g_object_unref(p: Ptr) void;
 
@@ -29,7 +31,7 @@ pub fn start(script: *const fn ([:0]const u8) void) void {
     send = script;
     const none: ?Str = null;
     const server = soup_server_new(none);
-    soup_server_add_websocket_handler(server, "/spotify", null, null, &onConnect, null, null);
+    soup_server_add_websocket_handler(server, "/apple", null, null, &onConnect, null, null);
     _ = soup_server_listen_local(server, port, 2, null); // 2: IPv4 only. Without the port the app works as before.
 }
 
@@ -76,9 +78,17 @@ pub fn tell() void {
     send(script);
 }
 
-/// "<method> <number> <text>" for extension/content.js.
+var launched: i64 = -60_000_000; // microseconds
+
+/// "<method> <number> <text>" for extension/apple.js. A song opens the browser first; the page asks again until it plays.
 pub fn command(text: []const u8) void {
-    const b = browser orelse return;
+    const b = browser orelse {
+        const now = g_get_monotonic_time();
+        if (!std.mem.startsWith(u8, text, "Open ") or now - launched < 60_000_000) return;
+        launched = now;
+        _ = g_app_info_launch_default_for_uri("https://music.apple.com/", null, null);
+        return;
+    };
     if (soup_websocket_connection_get_state(b) != 1) return; // 1: open
     const copy = gpa.dupeSentinel(u8, text, 0) catch return;
     defer gpa.free(copy);
@@ -87,5 +97,5 @@ pub fn command(text: []const u8) void {
 
 test "only the add-on may connect" {
     try std.testing.expect(isAddOn("moz-extension://0f0e0d0c-1111-2222-3333-444455556666"));
-    for ([_]?Str{ null, "null", "https://open.spotify.com", "https://moz-extension.example" }) |bad| try std.testing.expect(!isAddOn(bad));
+    for ([_]?Str{ null, "null", "https://music.apple.com", "https://moz-extension.example" }) |bad| try std.testing.expect(!isAddOn(bad));
 }

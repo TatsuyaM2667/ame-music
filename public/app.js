@@ -3,7 +3,7 @@ import { admin } from "./admin.js";
 import { $, cover, h, icon, toast } from "./dom.js";
 import { closeNowPlaying } from "./nowplaying.js";
 import { closeMv } from "./mv.js";
-import { audio, player, setVolume } from "./player.js";
+import { audio, phone, player, setVolume } from "./player.js";
 import { api, attempt, goToGithub, signIn, store } from "./store.js";
 import "./remote.js";
 import { loadCatalog, markPlaying, views } from "./views.js";
@@ -82,7 +82,7 @@ $("volume").oninput = (e) => setVolume(Number(e.target.value));
 player.addEventListener("track", () => {
   const t = player.shown ?? { title: "曲を選んでください", artist: "" };
   $("title").textContent = t.title;
-  $("artist").replaceChildren(t.artist, ...(t.app || t.spotify ? [h("span.from", null, t.app ?? "Spotify")] : []));
+  $("artist").replaceChildren(t.artist, ...(t.app || t.apple ? [h("span.from", null, t.app ?? "Apple Music")] : []));
   const art = cover(t.art, player.shown ? t.title : " ");
   art.id = "art";
   $("art").replaceWith(art);
@@ -96,7 +96,7 @@ player.addEventListener("track", () => {
 player.addEventListener("state", () => {
   document.body.classList.toggle("paused", player.paused);
   document.body.classList.toggle("idle", !player.shown);
-  document.body.classList.toggle("remote", Boolean(player.remote ?? player.current?.spotify));
+  document.body.classList.toggle("remote", Boolean(player.remote ?? player.current?.apple));
   document.body.classList.toggle("foreign", !player.ours);
   $("seek").disabled = player.remote?.canSeek === false;
   $("mode").setAttribute("aria-pressed", player.repeat !== REPEAT.off);
@@ -166,6 +166,7 @@ async function enter() {
   ready = true;
   document.body.classList.remove("signed-out");
   render();
+  if (phone) await (await import("./phone.js")).start();
 }
 
 let mode = "login";

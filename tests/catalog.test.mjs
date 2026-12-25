@@ -78,10 +78,10 @@ test("station: every song once, close artists first, and no artist twice in a ro
   assert.equal(station(tracks.filter((t) => t.artist === "S"), new Map()).length, 10); // no choice
 });
 
-test("songs from Spotify: known by key, not part of the library, and hidden from the search when we own them", () => {
+test("songs from Apple Music: known by key, not part of the library, and hidden from the search when we own them", () => {
   const library = { tracks: [track("Lemon", "米津玄師", "X"), track("青と夏", "Mrs.GREEN APPLE", "Y")] };
-  const c = buildCatalog(library, { tracks: {}, artists: {}, songs: [{ ...track("spotify:1", "New, 米津玄師", "Z"), spotify: "1" }] });
-  assert.equal(c.byKey.get("spotify:1").kept, true);
+  const c = buildCatalog(library, { tracks: {}, artists: {}, songs: [{ ...track("apple:1", "New, 米津玄師", "Z"), apple: "1" }] });
+  assert.equal(c.byKey.get("apple:1").kept, true);
   assert.equal(c.tracks.length, 2);
   assert.equal(c.albums.has("Z") || c.artists.has("New"), false);
   const found = [["LEMON", "米津 玄師"], ["青と夏", "Mrs. GREEN APPLE"], ["感電", "米津玄師"], ["感電", "米津玄師"], ["Lemon", "Someone"]]

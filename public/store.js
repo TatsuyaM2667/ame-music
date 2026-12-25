@@ -61,11 +61,11 @@ class Store extends EventTarget {
   /** Liked ids of one kind, newest first. */
   likedIds = (kind) => [...this.likes].filter((l) => l.startsWith(`${kind}:`)).map((l) => l.slice(kind.length + 1));
 
-  /** Tells the server about a song from Spotify before something refers to its key. Emits "kept". */
+  /** Tells the server about a song from Apple Music before something refers to its key. Emits "kept". */
   async keep(song) {
-    if (!song?.spotify || song.kept) return;
-    const { spotify, title, artist, album, duration, art } = song;
-    await api("songs", "POST", { spotify, title, artist, album, duration, art });
+    if (!song?.apple || song.kept) return;
+    const { apple, title, artist, album, duration, art } = song;
+    await api("songs", "POST", { apple, title, artist, album, duration, art });
     song.kept = true;
     this.dispatchEvent(Object.assign(new Event("kept"), { song }));
   }

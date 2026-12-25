@@ -16,8 +16,10 @@ https://ame-music.pages.dev/ （ログインが必要。アカウントの作成
 - 再生履歴とランキング。履歴を他のメンバーに見せるかは各自で選べる
 - 名前とパスワード、または GitHub でログイン
 - 好きなアーティストや曲に近い曲が続くステーションと、月ごとのプレイリスト（よく聴いた曲、追加した曲）
-- デスクトップアプリでは、Spotify の曲も自分の曲と同じ一覧で検索、再生、保存できる（音はブラウザの Spotify から出る）
-- ほかのサービスの曲も検索し、Spotify、Apple Music、YouTube Music、YouTube、SoundCloud で開ける
+- デスクトップアプリと Android アプリでは、Apple Music の曲も自分の曲と同じ一覧で検索、再生、保存できる（Apple Music の加入が必要）
+- ほかのサービスの曲も検索し、Apple Music、Spotify、YouTube Music、YouTube、SoundCloud で開ける
+- スマホの画面に合わせた表示。ブラウザのメニューからホーム画面に追加できる
+- Android アプリ。画面を消しても再生が続き、ホーム画面のウィジェットから操作できる
 - Linux 用のデスクトップアプリ。Spotify やブラウザで再生中の曲も、同じ画面で表示・操作できる
 
 画面左の帯は CD の帯がモチーフで、再生中のジャケットから取った色に変わります。
@@ -40,8 +42,9 @@ https://ame-music.pages.dev/ （ログインが必要。アカウントの作成
 | --- | --- |
 | `src/zig/search.zig` | 検索、シャッフル、ジャケットの色の抽出、ビジュアライザーの帯域分け |
 | `src/odin/player.odin` | 次の曲の決定、時間の表示 |
-| `native/` | Linux 用のデスクトップアプリ（Zig、GTK 4、WebKitGTK）。`mpris.zig` がほかのアプリの曲を、`web.zig` がブラウザの Spotify を扱う |
-| `extension/` | ブラウザの Spotify をデスクトップアプリから操作する拡張機能 |
+| `native/` | Linux 用のデスクトップアプリ（Zig、GTK 4、WebKitGTK）。`mpris.zig` がほかのアプリの曲を、`web.zig` がブラウザの Apple Music を扱う |
+| `extension/` | ブラウザの Apple Music をデスクトップアプリから操作する拡張機能 |
+| `mobile/` | Android アプリ（Expo）。`modules/ame/` の Kotlin が画面、バックグラウンド再生、ウィジェットを受け持つ |
 | `public/` | 画面。ビルド不要の JavaScript と CSS |
 | `public/art/` | ジャケット、アーティスト写真、MV の静止画。スクリプトで生成し、リポジトリには入れていない |
 | `functions/api/` | API（Pages Functions） |
@@ -84,25 +87,46 @@ make uninstall-app
 
 Spotify やブラウザ（Apple Music、YouTube Music など）で再生を始めると、AME Music の再生バーに曲名とジャケットが出て、帯の色も変わります。一時停止、曲送り、再生位置の変更ができ、歌詞があれば再生に合わせて流れます。同時に鳴るのは 1 つだけで、片方を再生するともう片方は止まります。
 
-検索結果では、自分の曲の続きに Spotify の曲が並びます。押すと、ログイン済みのブラウザで開いている Spotify（Web 版）が裏で再生します。タブがなければ自動で開きます。お気に入り、プレイリスト、再生待ち、履歴、ランキングでは自分の曲と同じように扱えます。無料プランの広告はそのまま流れ、終わってから曲が始まります。Spotify の Linux アプリが起動していて、ブラウザがつながっていないときは、アプリが再生します。ブラウザ版の AME Music では、Spotify の曲は Spotify のページで開きます。
+検索結果では、自分の曲の続きに Apple Music の曲が並びます。押すと、ブラウザで開いている Apple Music（Web 版）が裏で再生します。タブがなければ自動で開きます。お気に入り、プレイリスト、再生待ち、履歴、ランキングでは自分の曲と同じように扱えます。最後まで聴くには Apple Music の加入が必要で、サインインしていないときは試聴になります。ブラウザ版の AME Music では、Apple Music の曲は Apple Music のページで開きます。
 
 使うには、ブラウザ（Zen など、署名のない拡張機能を入れられる Firefox 系）に拡張機能を一度入れます。
 
 1. `about:config` で `xpinstall.signatures.required` を `false` にする。ブラウザ全体で、署名のない拡張機能を入れられるようになる設定です。`true` に戻すと、この拡張機能も使えなくなります
 2. AME Music のアカウントの画面で「ブラウザに拡張機能を入れる」を押す
-3. ブラウザで Spotify にログインし、タブを一度クリックする（音を出す許可になります）
+3. ブラウザで Apple Music にサインインし、タブを一度クリックする（音を出す許可になります）
 
-拡張機能（`extension/`）が触れるのは open.spotify.com のページだけで、ログイン情報は読みません。デスクトップアプリとは、このパソコンの中（`127.0.0.1:47655`）だけでやりとりします。Spotify の API は使わないので、開発者登録は要りません。Spotify のページの作りが変わると、直すまで動かなくなることがあります。
-
-曲は iTunes Search API で探して ListenBrainz で照合します。照合できない曲は Spotify のページで検索して再生し、それでも見つからなければ Spotify の検索を開きます。
+拡張機能（`extension/`）が触れるのは music.apple.com のページだけで、ログイン情報は読みません。デスクトップアプリとは、このパソコンの中（`127.0.0.1:47655`）だけでやりとりします。Apple Music のページの作りが変わると、直すまで動かなくなることがあります。
 
 音は元のアプリから出ます。MPRIS に対応したプレーヤーなら、サービスを問わず使えます。ブラウザは曲のページの URL を伝えないことがあり、そのときはサービス名の代わりにブラウザ名が出ます。
 
-曲の検索は [iTunes Search API](https://performance-partners.apple.com/search-api)、歌詞は [LRCLIB](https://lrclib.net/) を使います。検索した言葉は Apple に、見つかった曲名とアーティスト名は ListenBrainz に、再生中の曲名とアーティスト名は LRCLIB に送られます。
+曲の検索は [iTunes Search API](https://performance-partners.apple.com/search-api)、歌詞は [LRCLIB](https://lrclib.net/) を使います。検索した言葉は Apple に、再生中の曲名とアーティスト名は LRCLIB に送られます。
 
 ### 操作と設定
 
 `F5` で再読み込み、`Ctrl+Q` で終了します。自分のサイトで使うときは、`native/main.zig` の `site` を書き換えるか、環境変数 `AME_MUSIC_URL` で URL を渡します。
+
+## Android アプリ
+
+サイトをアプリの中に表示し、バックグラウンド再生、通知とロック画面の操作、ウィジェットを加えたものです。Apple Music の曲は、アプリの中の Apple Music のページが裏で再生します。アカウントの画面から一度サインインしてください。
+
+| ウィジェット | 内容 |
+| --- | --- |
+| 再生中 | 曲の操作とお気に入り。縦に伸ばすと次の曲も並ぶ |
+| ミニ | ジャケットと再生ボタン |
+| 歌詞 | 歌っている行が曲に合わせて進む |
+| すぐ聴く | あなた向け、お気に入り、月ごとのプレイリスト、新着アルバムなどを押すだけで再生 |
+| ランキング | 今週みんながよく聴いた曲 |
+
+どれも大きさを変えられ、色は再生中のジャケットに合わせて変わります。
+
+必要なもの: Node.js、podman、Android SDK（場所は `ANDROID_HOME`、なければ `~/Android/Sdk`）。Gradle はコンテナの中で動きます。
+
+```sh
+make apk                                # build/ame-music.apk ができる
+adb install -r build/ame-music.apk
+```
+
+署名の鍵は初回に `~/.config/ame-music-android/` に作ります。なくすと上書きで更新できなくなるので、控えを取ってください。自分のサイトで使うときは `mobile/build.sh -PameSite=https://example.com/` でビルドします。
 
 ## 自分の環境で動かす
 

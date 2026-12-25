@@ -1,0 +1,19 @@
+{
+  "name": "AME Music",
+  "short_name": "AME Music",
+  "lang": "ja",
+  "id": "/",
+  "start_url": "/",
+  "display": "standalone",
+  "background_color": "#212327",
+  "theme_color": "#212327",
+  "icons": [
+    { "src": "icon-192.png", "sizes": "192x192", "type": "image/png" },
+    { "src": "icon-512.png", "sizes": "512x512", "type": "image/png" },
+    { "src": "icon-maskable.png", "sizes": "512x512", "type": "image/png", "purpose": "maskable" }
+  ],
+  "shortcuts": [
+    { "name": "検索", "url": "/#/search" },
+    { "name": "ライブラリ", "url": "/#/library" }
+  ]
+}

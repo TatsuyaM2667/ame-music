@@ -78,7 +78,7 @@ async function showBackdrop(t) {
 
 // ---- Lyrics ------------------------------------------------------------
 
-let lyrics = [];         // timed lines, each with its element in `el`; empty when untimed
+export let lyrics = [];  // timed lines, each with its element in `el`; empty when untimed
 let sungTime = null;     // time stamp of the highlighted line
 let lyricsTrack = null;  // drops responses that arrive after the track changed
 let browsing = 0;        // timer id while the user scrolls by hand; auto-scroll waits for it
@@ -97,6 +97,7 @@ async function loadLyrics(t) {
   $("lyrics").replaceChildren();
   $("lyrics").scrollTop = 0;
   $("np-view").classList.toggle("has-lyrics", Boolean(t.lrc));
+  player.emit("lyrics");
   if (!t.lrc && !player.remote) return;
   try {
     const { synced, lines } = parseLrc(t.lrc ? await libraryLyrics(t) : await findLyrics(t) ?? "");
@@ -117,6 +118,7 @@ async function loadLyrics(t) {
     }
     $("lyrics").replaceChildren(...lines.map((l) => l.el));
     if (synced) lyrics = lines;
+    player.emit("lyrics");
     motion($("lyrics"), { opacity: [0, 1] }, { duration: 600 });
     syncLyrics();
     markSung(); // also sets the blur before the first line is sung
@@ -250,7 +252,7 @@ player.addEventListener("track", () => {
   showBackdrop(t);
   $("big-title").textContent = t.title;
   $("big-mv").hidden = !t.mv;
-  $("big-artist").textContent = [t.artist, t.album !== "Unknown" && t.album, (t.app ?? (t.spotify && "Spotify")) && `${t.app ?? "Spotify"}で再生`].filter(Boolean).join("\n");
+  $("big-artist").textContent = [t.artist, t.album !== "Unknown" && t.album, (t.app ?? (t.apple && "Apple Music")) && `${t.app ?? "Apple Music"}で再生`].filter(Boolean).join("\n");
   motion($("big-title").parentElement, { opacity: [0, 1], transform: ["translateY(12px)", "none"] }, { duration: 500 });
   loadLyrics(t);
 });

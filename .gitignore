@@ -5,7 +5,7 @@ __pycache__/
 .env*
 # built by `make`
 /public/wasm/
-/public/ame-spotify.xpi
+/public/ame-apple.xpi
 /build/
 # inputs and output of scripts/build_library.py; library.json lives in R2
 /library.json

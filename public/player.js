@@ -4,8 +4,9 @@ import { api } from "./store.js";
 import { REPEAT, nextIndex, prevIndex, shuffled } from "./wasm.js";
 
 export const audio = $("audio");
-export const bridge = globalThis.webkit?.messageHandlers?.ame; // to the desktop app, which can reach Spotify
-const playable = (list) => (bridge ? list : list.filter((t) => !t.spotify));
+export const bridge = globalThis.webkit?.messageHandlers?.ame; // to the desktop or phone app, which can reach Apple Music
+export const phone = Boolean(globalThis.amePhone); // set by mobile/ before the page loads
+const playable = (list) => (bridge ? list : list.filter((t) => !t.apple));
 export const objectUrl = (key) => `/api/audio?key=${encodeURIComponent(key)}`; // serves any R2 object, lyrics too
 
 export const saved = (key, fallback) => {
@@ -67,7 +68,7 @@ class Player extends EventTarget {
 
   /** Plays `list` from `track`, or from the start (a random start when shuffling). */
   play(list, track) {
-    if (track?.spotify && !bridge) return void open(SERVICES.Spotify(track), "_blank", "noreferrer");
+    if (track?.apple && !bridge) return void open(SERVICES["Apple Music"](track), "_blank", "noreferrer");
     list = playable(list);
     if (!list.length) return;
     this.source = [...list];
@@ -97,7 +98,7 @@ class Player extends EventTarget {
 
   start() {
     const { current, remote } = this;
-    if (current.spotify) {
+    if (current.apple) {
       current.heard = 0;
       if (remote && remote.track === current.as) { // the same song again
         remote.seek(0);
@@ -106,7 +107,7 @@ class Player extends EventTarget {
       audio.removeAttribute("src"); // or the play key would bring back the song before
       audio.load();
       this.remote = null;
-      this.emit("order"); // remote.js has Spotify play it
+      this.emit("order"); // remote.js has Apple Music play it
     } else {
       if (remote?.playing) remote.send("Pause");
       this.remote = null;
@@ -143,7 +144,7 @@ class Player extends EventTarget {
 
   toggle() {
     if (this.remote) return this.remote.send("PlayPause");
-    if (this.media === audio && this.current?.spotify) return this.start();
+    if (this.media === audio && this.current?.apple) return this.start();
     if (!this.media.currentSrc || (this.media === audio && !this.current)) return;
     this.media.paused ? this.media.play().catch(() => {}) : this.media.pause();
   }
@@ -250,7 +251,7 @@ export function reportState(el) {
 }
 
 reportState(audio);
-player.addEventListener("track", () => announce(player.current?.spotify ? null : player.current ?? null)); // Spotify announces its own
+player.addEventListener("track", () => announce(player.current?.apple ? null : player.current ?? null)); // Apple Music announces its own
 if (media) {
   // No seekbackward/seekforward: iOS would show them instead of previous/next.
   media.setActionHandler("play", () => player.media.play());

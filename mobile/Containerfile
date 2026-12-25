@@ -1,0 +1,5 @@
+# Builds the Android app where Gradle and the NDK do not run, such as on a musl system. See `make apk`.
+FROM docker.io/library/ubuntu:22.04
+RUN apt-get update && apt-get install -y --no-install-recommends openjdk-17-jdk-headless curl ca-certificates git unzip \
+ && curl -fsSL https://deb.nodesource.com/setup_24.x | bash - && apt-get install -y --no-install-recommends nodejs \
+ && rm -rf /var/lib/apt/lists/*

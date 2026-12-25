@@ -1,0 +1,28 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+  <string name="ame_name">AME Music</string>
+  <string name="ame_channel">再生中の曲</string>
+  <string name="ame_play">再生</string>
+  <string name="ame_pause">一時停止</string>
+  <string name="ame_next">次の曲</string>
+  <string name="ame_previous">前の曲</string>
+  <string name="ame_like">お気に入りに追加</string>
+  <string name="ame_unlike">お気に入りから外す</string>
+  <string name="ame_back">← AME Musicに戻る</string>
+  <string name="ame_offline">AME Musicにつながりません。通信状況を確認してください。</string>
+  <string name="ame_again">もう一度つなぐ</string>
+  <string name="ame_pick_a_song">曲を選んでください</string>
+  <string name="ame_no_lyrics">この曲に歌詞はありません</string>
+  <string name="ame_open_once">アプリを開いてログインすると、ここに出ます</string>
+  <string name="ame_play_this">「%1$s」を再生</string>
+  <string name="ame_widget_player">再生中</string>
+  <string name="ame_widget_player_about">曲の操作とお気に入り。縦に伸ばすと次の曲も並びます</string>
+  <string name="ame_widget_mini">ミニ</string>
+  <string name="ame_widget_mini_about">ジャケットと再生ボタンだけ</string>
+  <string name="ame_widget_lyrics">歌詞</string>
+  <string name="ame_widget_lyrics_about">歌っている行が曲に合わせて進みます</string>
+  <string name="ame_widget_picks">すぐ聴く</string>
+  <string name="ame_widget_picks_about">ステーション、お気に入り、プレイリスト、新着アルバムを押すだけで再生</string>
+  <string name="ame_widget_chart">ランキング</string>
+  <string name="ame_widget_chart_about">今週みんながよく聴いた曲</string>
+</resources>

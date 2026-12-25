@@ -2,9 +2,9 @@ import { $, cover, h, icon, toast } from "./dom.js";
 import { buildCatalog, station, tally, unowned } from "./catalog.js";
 import { lookUp } from "./wiki.js";
 import { watch } from "./mv.js";
-import { bridge, player, save, saved } from "./player.js";
-import { control, findOnSpotify, others } from "./remote.js";
-import { SERVICES, findSongs, matchSpotify } from "./services.js";
+import { bridge, phone, player, save, saved } from "./player.js";
+import { control, others } from "./remote.js";
+import { SERVICES, findSongs } from "./services.js";
 import { api, attempt, goToGithub, store } from "./store.js";
 import { fmtTime, search as match } from "./wasm.js";
 
@@ -12,7 +12,7 @@ export let cat;
 let files; // library.json
 
 store.addEventListener("kept", ({ song }) => cat.byKey.set(song.key, song));
-const artistsOf = (t) => t.artists.filter((a) => cat.artists.has(a)); // Spotify's songs bring artists without a page here
+export const artistsOf = (t) => t.artists.filter((a) => cat.artists.has(a)); // Apple Music's songs bring artists without a page here
 
 /** Reads the library once and the administrators' edits every time. */
 export async function loadCatalog() {
@@ -39,7 +39,7 @@ export async function removeTracks(tracks, what) {
 }
 
 export const link = (...parts) => `#/${parts.map(encodeURIComponent).join("/")}`;
-const byKeys = (keys) => keys.map((k) => cat.byKey.get(k)).filter(Boolean); // files may have been removed since
+export const byKeys = (keys) => keys.map((k) => cat.byKey.get(k)).filter(Boolean); // files may have been removed since
 
 // ---- Shared pieces -----------------------------------------------------
 
@@ -79,7 +79,7 @@ function trackList(tracks, { play = (t) => player.play(tracks, t), note, menu, l
       t.mv && h("button.mv", { onclick: () => watch(t), "aria-label": `${t.title}のMVを見る` }, "MV"))),
     note
       ? h("span.note", null, note(t, i))
-      : t.spotify ? h("span.note", null, "Spotify") : h("a.note", { href: cat.albums.has(t.album) ? link("album", t.album) : null }, cat.albums.has(t.album) ? t.album : ""),
+      : t.apple ? h("span.note", null, "Apple Music") : h("a.note", { href: cat.albums.has(t.album) ? link("album", t.album) : null }, cat.albums.has(t.album) ? t.album : ""),
     t.key ? likeButton("track", t.key, t) : h("span"),
     h("span.time", null, fmtTime(t.duration)),
     iconButton("その他", "more", (e) => openMenu(e.currentTarget, t, menu?.(t, i))),
@@ -125,8 +125,8 @@ function openMenu(anchor, track, extra = []) {
   const menu = $("menu");
   const item = (label, run) => h("button", { onclick: () => { menu.hidePopover(); run(); } }, label);
   const mine = store.playlists.filter((p) => p.mine);
-  const outsider = track.spotify || !track.key; // a song from Spotify, or one that was not found there
-  const queued = track.key && (bridge || !track.spotify);
+  const outsider = Boolean(track.apple);
+  const queued = track.key && (bridge || !track.apple);
   const near = artistsOf(track);
   menu.replaceChildren(...[
     queued && item("次に再生", () => { player.enqueue([track], true); toast("次に再生します"); }),
@@ -178,7 +178,7 @@ export async function newPlaylist(tracks = []) {
 // ---- Stations and months -----------------------------------------------
 
 /** Starts a station around some artists, given as [name, 0..1]. */
-function tune(name, taste, tracks = cat.tracks, first) {
+export function tune(name, taste, tracks = cat.tracks, first) {
   const list = station(tracks.filter((t) => t !== first), new Map(taste));
   player.playInOrder(first ? [first, ...list] : list);
   toast(`「${name}」のステーションを再生します`);
@@ -206,10 +206,10 @@ function stations(counts) {
 }
 
 const monthOf = (at) => new Date(at + 9 * 36e5).toISOString().slice(0, 7); // in Japan, as functions/api/months.js counts
-const monthName = (month) => `${Number(month.slice(0, 4))}年${Number(month.slice(5))}月`;
+export const monthName = (month) => `${Number(month.slice(0, 4))}年${Number(month.slice(5))}月`;
 
 /** Newest first: what the member played most in each month, and what was added to the library. */
-async function monthly() {
+export async function monthly() {
   const months = new Map();
   const at = (m) => months.get(m) ?? months.set(m, { month: m, plays: new Map(), top: [], added: [] }).get(m);
   for (const { month, key, n } of await api("months")) {
@@ -250,7 +250,7 @@ async function months(id) {
 
 // ---- Views -------------------------------------------------------------
 
-const newest = (a, b) => b.added - a.added;
+export const newest = (a, b) => b.added - a.added;
 
 async function home() {
   const [mine, week, always, byMonth] = await Promise.all([api("plays"), api("ranking?who=all&days=7"), api("ranking"), monthly()]);
@@ -288,32 +288,20 @@ function mv() {
   return [h("h1", null, "MV"), grid(videos.map((t) => mvCard(t, videos)), "wide")];
 }
 
-// Songs outside the library. In the desktop app they continue our own list of songs, and Spotify plays them for us as
+// Songs outside the library. In the apps they continue our own list of songs, and Apple Music plays them for us as
 // part of our queue. In a browser they are a section of links to the service the user picked.
-let service = saved("service", "Spotify");
+let service = saved("service", "Apple Music");
 let asked = ""; // the text the list on screen belongs to
 const outside = h(bridge ? "div" : "section", { hidden: true });
 const jump = button("ほかのサービスの曲へ", null, () => outside.scrollIntoView(), { hidden: true, className: "btn jump" }); // our own matches can fill many screens
 let own = []; // the songs of our own above them
 let songs = [];
-let matching = Promise.resolve(); // done when the songs know their Spotify ids
-let matched = false;
-
-const playFound = (track) => player.play([...own, ...songs.filter((s) => s.spotify)], track);
-
-async function playOutside(song) {
-  if (!matched) toast("Spotifyで曲を探しています");
-  await matching;
-  if (!song.spotify && (song.spotify = await findOnSpotify(song) ?? undefined)) song.key = `spotify:${song.spotify}`;
-  if (song.spotify) return playFound(song);
-  toast("自動で再生できない曲なので、Spotifyの検索を開きます");
-  location.href = SERVICES.Spotify(song); // native/main.zig hands it to the browser
-}
+const playFound = (track) => player.play([...own, ...songs], track);
 
 function showOutside(message) {
   if (bridge) {
     outside.replaceChildren(message ? h("p.hint", null, message)
-      : trackList(songs, { play: playOutside, note: (s) => (matched && !s.spotify ? "Spotifyで探す" : "Spotify") }));
+      : trackList(songs, { play: playFound, note: () => "Apple Music" }));
     return markPlaying();
   }
   const pick = h("select", { "aria-label": "開くサービス", onchange: (e) => { save("service", service = e.target.value); showOutside(); } },
@@ -334,21 +322,14 @@ function lookOutside(text) {
   if (bridge) {
     asked = "";
     songs = [];
-    outside.replaceChildren(h("p.hint", null, "Spotifyの曲を探しています…"));
+    outside.replaceChildren(h("p.hint", null, "Apple Musicの曲を探しています…"));
   }
   typing = setTimeout(async () => { // Apple allows about 20 searches a minute
     asked = text;
     const found = await findSongs(text).catch(() => null);
     if (asked !== text) return;
     songs = bridge ? unowned(found ?? [], cat.tracks) : found ?? [];
-    matched = false;
-    const mine = songs;
-    matching = matchSpotify(mine).catch(() => {}).then(() => { // unmatched songs still open a search
-      if (songs !== mine) return;
-      matched = true;
-      if (mine.length) showOutside();
-    });
-    showOutside(!found ? "検索できませんでした。少し待ってからやり直してください。" : !songs.length && (bridge ? "Spotifyの曲は見つかりませんでした。" : "見つかりませんでした。"));
+    showOutside(!found ? "検索できませんでした。少し待ってからやり直してください。" : !songs.length && (bridge ? "Apple Musicの曲は見つかりませんでした。" : "見つかりませんでした。"));
     if (!found) asked = "";
   }, 600);
 }
@@ -374,7 +355,7 @@ function search() {
     const artists = match([...cat.artists.values()], (a) => a.name, query).slice(0, 12);
     const albums = match([...cat.albums.values()], (a) => `${a.name} ${a.artist}`, query).slice(0, 16);
     const tracks = match(cat.tracks, (t) => `${t.title} ${t.artist} ${t.album}`, query);
-    const few = 20; // enough to see that it is ours, and short enough to reach Spotify's songs
+    const few = 20; // enough to see that it is ours, and short enough to reach Apple Music's songs
     own = bridge ? tracks.slice(0, few) : tracks;
     const list = h("div", null, trackList(own, { play: bridge ? playFound : undefined }));
     const rest = own.length < tracks.length && button(`自分の曲をすべて表示（${tracks.length}）`, null, () => {
@@ -634,9 +615,11 @@ async function account() {
       h("span", null, h("b", null, "再生履歴をみんなに共有する"), h("small", null, "オフにすると、過去の分も含めて「みんな」の履歴とランキングに出なくなります。"))),
       store.github === null ? "" : store.github ? h("p.hint", null, "GitHubと連携済みです。GitHubでもログインできます。")
         : button("GitHubと連携する", "github", () => attempt(goToGithub)))),
-    bridge && section("Spotify", h("div", null,
-      h("p.hint", null, "ログイン済みのブラウザのSpotifyで再生します。拡張機能を一度入れてください（ZenなどFirefox系）。"),
-      h("a.btn", { href: "/ame-spotify.xpi" }, "ブラウザに拡張機能を入れる"))),
+    bridge && section("Apple Music", phone ? h("div", null,
+      h("p.hint", null, "検索で出てくるApple Musicの曲を、最後まで聴けるようにします。ログインはAppleのページで行います。"),
+      button("Apple Musicを開いてログイン", null, () => bridge.postMessage("apple"))) : h("div", null,
+      h("p.hint", null, "ログイン済みのブラウザのApple Musicで再生します。拡張機能を一度入れてください（ZenなどFirefox系）。"),
+      h("a.btn", { href: "/ame-apple.xpi" }, "ブラウザに拡張機能を入れる"))),
     store.admin && h("p.phone-only", null, h("a.btn", { href: "#/admin" }, "管理画面を開く")),
     button("ログアウト", null, () => attempt(async () => { await api("auth/logout", "POST"); store.dispatchEvent(new Event("signed-out")); })),
   ];

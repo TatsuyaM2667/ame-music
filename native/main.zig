@@ -232,9 +232,9 @@ test "only the site and GitHub's login stay in the window" {
     const t = std.testing;
     for ([_][]const u8{ site, site ++ "#/home", "https://github.com/login/oauth/authorize?x=1", "about:blank" }) |uri| try t.expect(staysInside(uri, site));
     for ([_][]const u8{
-        "https://ja.wikipedia.org/wiki/x",       "https://ame-music.pages.dev.example.com/", "https://github.com@example.com/",
+        "https://ja.wikipedia.org/wiki/x",          "https://ame-music.pages.dev.example.com/", "https://github.com@example.com/",
         "https://example.com/?ame-music.pages.dev", "http://localhost:1/",                      "https://example.com\\@github.com/",
     }) |uri| try t.expect(!staysInside(uri, site));
-    try t.expect(!staysInside(site ++ "ame-spotify.xpi", site));
+    try t.expect(!staysInside(site ++ "ame-apple.xpi", site));
     try t.expect(staysInside("http://localhost:8788/api", "http://localhost:8788/"));
 }
