@@ -1,5 +1,6 @@
 import assert from "node:assert/strict";
 import { readFileSync, readdirSync } from "node:fs";
+import { createHash } from "node:crypto";
 import { DatabaseSync } from "node:sqlite";
 import test, { beforeEach } from "node:test";
 import * as guard from "../functions/api/_middleware.js";
@@ -9,11 +10,14 @@ import * as github from "../functions/api/auth/github.js";
 import * as adminGuard from "../functions/api/admin/_middleware.js";
 import * as adminArtist from "../functions/api/admin/artist.js";
 import * as adminImages from "../functions/api/admin/images.js";
+import * as adminLyrics from "../functions/api/admin/lyrics.js";
 import * as adminSongs from "../functions/api/admin/songs.js";
 import * as adminStorage from "../functions/api/admin/storage.js";
 import * as adminTracks from "../functions/api/admin/tracks.js";
 import * as edits from "../functions/api/edits.js";
 import * as art from "../functions/art/u/[file].js";
+import * as apiKey from "../functions/api/key.js";
+import * as rest from "../functions/rest/[method].js";
 import * as likes from "../functions/api/likes.js";
 import * as me from "../functions/api/me.js";
 import * as playlists from "../functions/api/playlists/[[id]].js";
@@ -48,7 +52,7 @@ async function call(method, path, { body, cookie, origin = "https://x" } = {}) {
   const [, , head, tail] = url.pathname.split("/");
   const [mod, params] = {
     auth: tail === "github" ? [github, {}] : [auth, { action: tail }], me: [me, {}], likes: [likes, {}], plays: [plays, {}], ranking: [ranking, {}],
-    edits: [edits, {}], months: [months, {}], songs: [songs, {}], admin: [{ artist: adminArtist, images: adminImages, songs: adminSongs, storage: adminStorage, tracks: adminTracks }[tail], {}],
+    edits: [edits, {}], months: [months, {}], key: [apiKey, {}], songs: [songs, {}], admin: [{ artist: adminArtist, images: adminImages, lyrics: adminLyrics, songs: adminSongs, storage: adminStorage, tracks: adminTracks }[tail], {}],
     playlists: [playlists, { id: tail && [tail] }],
   }[head] ?? [media, {}];
   const request = new Request(url, { method, body: body instanceof FormData || body instanceof Blob ? body : body && JSON.stringify(body), headers: { origin, ...(cookie && { cookie }) } });
@@ -328,4 +332,103 @@ test("songs from Apple Music: any member can have one remembered, but only with 
   const [kept, ...more] = (await call("GET", "/api/edits", { cookie })).data.songs;
   assert.equal(more.length, 0);
   assert.deepEqual({ ...kept, added: 0 }, { key: "apple:1528119630", ...song, added: 0 });
+});
+
+/** R2 with a library of two songs, one of them with lyrics. `files`: key -> text. */
+function bucket() {
+  const library = { tracks: [
+    { key: "a b/歌.mp3", title: "歌", artist: "A, B", album: "X", duration: 61.4, added: 1, art: "0123456789abcdef", lrc: "歌.lrc", no: 2 },
+    { key: "two.mp3", title: "Two & <2>", artist: "B", album: "Unknown", duration: 10, added: 2, art: null, lrc: null },
+  ], artists: {} };
+  const files = new Map([["library.json", JSON.stringify(library)], ["a b/歌.mp3", "SOUND"], ["two.mp3", "SOUND"], ["歌.lrc", "[00:01.50]ら\n[00:20.00]♪"], ["secret.txt", "S"]]);
+  const get = async (key, o) => {
+    if (!files.has(key)) return null;
+    if (o?.onlyIf?.etagDoesNotMatch === "e") return { etag: "e" };
+    const text = files.get(key), range = /bytes=(\d+)-(\d+)/.exec(o?.range?.get?.("range") ?? "");
+    return { etag: "e", httpEtag: '"e"', size: text.length, body: range ? text.slice(+range[1], +range[2] + 1) : text, range: range ? { offset: +range[1], length: range[2] - range[1] + 1 } : undefined,
+      json: async () => JSON.parse(text), text: async () => text, writeHttpMetadata() {} };
+  };
+  env.MUSIC = { get, head: async (key) => files.get(key) ?? null, put: async (key, text) => files.set(key, text), delete: async (keys) => keys.forEach((k) => files.delete(k)) };
+  return files;
+}
+
+test("lyrics: saved beside the library, replaced, heard by the model, taken back, and deleted with the song", async () => {
+  const files = bucket(), cookie = await join("aa");
+  const lyrics = (method, body) => call(method, "/api/admin/lyrics", { cookie, body });
+  const song = { key: "a b/歌.mp3", lrc: "[00:01.00]new", from: "hand" };
+  assert.equal((await lyrics("PUT", song)).status, 403);
+  env.DB.raw.exec("UPDATE users SET admin = 1");
+  for (const bad of [{ key: "library.json" }, { key: "none.mp3" }, { lrc: " " }, { lrc: 1 }, { from: "x" }]) assert.ok((await lyrics("PUT", { ...song, ...bad })).status >= 400, JSON.stringify(bad));
+  const first = (await lyrics("PUT", song)).data.lrc;
+  assert.match(first, /^ame-music\/lyrics\/[0-9a-f]{32}\.lrc$/);
+  const second = (await lyrics("PUT", { ...song, lrc: "[00:02.00]newer", from: "ai" })).data.lrc;
+  assert.deepEqual([files.has(first), files.get(second)], [false, "[00:02.00]newer"]);
+  assert.deepEqual((await call("GET", "/api/edits", { cookie })).data.tracks[song.key], { lrc: second, lrcFrom: "ai" });
+  assert.equal((await lyrics("DELETE", { key: song.key })).status, 200);
+  assert.deepEqual([files.has(second), files.has("歌.lrc"), (await call("GET", "/api/edits", { cookie })).data.tracks], [false, true, {}]);
+
+  env.AI = { run: async (_, { audio }) => ({ segments: [{ start: 1, text: ` ${audio.body} `, words: [{ word: "ら", start: 1, end: 2 }] }] }) };
+  assert.deepEqual((await lyrics("POST", { key: "two.mp3" })).data, [{ start: 1, text: "SOUND", words: [[1, "ら"]] }]);
+  env.AI = { run: async () => { throw new Error("4006: you have used up your daily free allocation of 10,000 neurons"); } };
+  assert.match((await lyrics("POST", { key: "two.mp3" })).data.error, /無料枠/);
+
+  const { lrc } = (await lyrics("PUT", { ...song, key: "two.mp3" })).data;
+  await call("DELETE", "/api/admin/songs", { cookie, body: { keys: ["two.mp3"] } });
+  assert.deepEqual([files.has(lrc), files.has("two.mp3"), files.has("歌.lrc")], [false, false, true]);
+});
+
+test("Subsonic API: only with a member's key, only songs, in JSON and XML", async () => {
+  bucket();
+  const cookie = await join("Ame");
+  const ask = async (method, query, init) => {
+    const res = await rest.onRequest({ request: new Request(`https://x/rest/${method}?${query}`, init), env, params: { method } });
+    return res.headers.get("content-type")?.includes("json") ? (await res.json())["subsonic-response"] : res;
+  };
+  const code = async (query) => (await ask("ping.view", `f=json&${query}`)).error?.code;
+  assert.equal(await code("u=ame&p="), 40); // no key made yet: an empty password must not match
+  assert.equal((await call("GET", "/api/key", { cookie })).data.key, null);
+  const { key } = (await call("POST", "/api/key", { cookie })).data;
+  assert.match(key, /^[0-9a-f]{32}$/);
+  const token = (k, s = "salt12") => `u=AME&s=${s}&t=${createHash("md5").update(k + s).digest("hex")}`;
+  assert.deepEqual([await code(token(key)), await code(`apiKey=${key}`), await code(`u=ame&p=enc:${Buffer.from(key).toString("hex")}`)], [undefined, undefined, undefined]);
+  assert.deepEqual([await code(token("x")), await code("apiKey=x"), await code(""), await code(`u=ame&apiKey=${key}`)], [40, 44, 10, 43]);
+
+  const auth = `f=json&apiKey=${key}`;
+  const all = (await ask("search3", `${auth}&query=%22%22`)).searchResult3;
+  assert.deepEqual([all.song.map((s) => s.title), all.album.map((a) => [a.name, a.songCount, a.duration]), all.artist.map((a) => a.name)], [["歌", "Two & <2>"], [["X", 1, 61]], ["A", "B"]]);
+  const [song, two] = all.song;
+  assert.match(song.id, /^[\w-]+$/);
+  assert.deepEqual([song.albumId, song.track, song.suffix, two.albumId], [all.album[0].id, 2, "mp3", undefined]);
+  assert.deepEqual((await ask("getAlbum", `${auth}&id=${song.albumId}`)).album.song.map((s) => s.id), [song.id]);
+  assert.equal((await ask("getArtists", auth)).artists.index[0].artist[0].name, "A");
+  assert.deepEqual((await ask("getLyricsBySongId", `${auth}&id=${song.id}`)).lyricsList.structuredLyrics[0].line, [{ start: 1500, value: "ら" }]);
+
+  env.DB.raw.exec("INSERT INTO track_edits (key, data) VALUES ('two.mp3', '{\"title\":\"Renamed\"}')");
+  assert.equal((await ask("getSong", `${auth}&id=${two.id}`)).song.title, "Renamed"); // the kept catalog is not older than the edits
+  env.DB.raw.exec("DELETE FROM track_edits");
+
+  const part = await ask("stream", `${auth}&id=${song.id}`, { headers: { range: "bytes=1-3" } });
+  assert.deepEqual([part.status, await part.text(), part.headers.get("content-range")], [206, "OUN", "bytes 1-3/5"]);
+  for (const id of ["secret.txt", `so-${Buffer.from("secret.txt").toString("base64url")}`, ""]) assert.equal((await ask("stream", `${auth}&id=${id}`)).error.code, 70);
+  assert.equal((await ask("getCoverArt", `${auth}&id=${song.coverArt}&size=100`)).headers.get("location"), "https://x/art/0123456789abcdef-112.jpg");
+  assert.equal((await ask("getCoverArt", `${auth}&id=../x`)).error.code, 70);
+
+  await ask("star", `${auth}&id=${song.id}&albumId=${song.albumId}`);
+  await ask("scrobble", `${auth}&id=${song.id}&submission=false`);
+  await ask("scrobble", `${auth}&id=${song.id}`);
+  assert.deepEqual([(await ask("getStarred2", auth)).starred2.song.length, (await ask("getAlbumList2", `${auth}&type=recent`)).albumList2.album.length, (await call("GET", "/api/plays", { cookie })).data.length], [1, 1, 1]);
+
+  const made = (await ask("createPlaylist", "", { method: "POST", body: new URLSearchParams([["f", "json"], ["apiKey", key], ["name", "P"], ["songId", song.id], ["songId", two.id]]) })).playlist;
+  assert.deepEqual([made.songCount, made.owner, made.entry[1].title], [2, "Ame", "Two & <2>"]);
+  await ask("updatePlaylist", `${auth}&playlistId=${made.id}&songIndexToRemove=0&public=true`);
+  const other = (await call("POST", "/api/key", { cookie: await join("bb") })).data.key;
+  assert.equal((await ask("getPlaylist", `f=json&apiKey=${other}&id=${made.id}`)).playlist.songCount, 1);
+  assert.equal((await ask("deletePlaylist", `f=json&apiKey=${other}&id=${made.id}`)).error.code, 70); // somebody else's
+  assert.equal((await ask("deletePlaylist", `${auth}&id=${made.id}`)).status, "ok");
+
+  const xml = await (await ask("getSong", `apiKey=${key}&id=${two.id}`)).text();
+  assert.match(xml, /^<\?xml .*<subsonic-response xmlns="http:\/\/subsonic.org\/restapi" status="ok".*<song [^>]*title="Two &#38; &#60;2&#62;"/);
+  assert.equal((await ask("getOpenSubsonicExtensions", "f=json")).status, "ok"); // must work without a login
+  await call("DELETE", "/api/key", { cookie });
+  assert.equal(await code(`apiKey=${key}`), 44);
 });

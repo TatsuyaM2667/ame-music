@@ -1,10 +1,10 @@
 import { $, cover, h, icon, toast } from "./dom.js";
-import { buildCatalog, station, tally, unowned } from "./catalog.js";
+import { buildCatalog, preferOwn, station, tally, unowned } from "./catalog.js";
 import { lookUp } from "./wiki.js";
 import { watch } from "./mv.js";
 import { bridge, phone, player, save, saved } from "./player.js";
 import { control, others } from "./remote.js";
-import { SERVICES, findSongs } from "./services.js";
+import { SERVICES, findAlbum, findAlbumByName, findArtist, findMusic, sameAlbum, topSongs } from "./services.js";
 import { api, attempt, goToGithub, store } from "./store.js";
 import { fmtTime, search as match } from "./wasm.js";
 
@@ -64,7 +64,7 @@ function artistLinks(track) {
   let rest = track.artist;
   for (const name of track.artists) {
     const at = rest.indexOf(name);
-    out.push(rest.slice(0, at), cat.artists.has(name) ? h("a", { href: link("artist", name) }, name) : name);
+    out.push(rest.slice(0, at), cat.artists.has(name) || track.apple ? h("a", { href: link("artist", name) }, name) : name);
     rest = rest.slice(at + name.length);
   }
   return rest && !track.artists.some((a) => rest.includes(a)) ? [...out, rest] : out;
@@ -79,7 +79,7 @@ function trackList(tracks, { play = (t) => player.play(tracks, t), note, menu, l
       t.mv && h("button.mv", { onclick: () => watch(t), "aria-label": `${t.title}のMVを見る` }, "MV"))),
     note
       ? h("span.note", null, note(t, i))
-      : t.apple ? h("span.note", null, "Apple Music") : h("a.note", { href: cat.albums.has(t.album) ? link("album", t.album) : null }, cat.albums.has(t.album) ? t.album : ""),
+      : t.apple ? (t.albumId ? h("a.note.apple", { href: link("apple", t.albumId) }, "Apple Music") : h("span.note", null, "Apple Music")) : h("a.note", { href: cat.albums.has(t.album) ? link("album", t.album) : null }, cat.albums.has(t.album) ? t.album : ""),
     t.key ? likeButton("track", t.key, t) : h("span"),
     h("span.time", null, fmtTime(t.duration)),
     iconButton("その他", "more", (e) => openMenu(e.currentTarget, t, menu?.(t, i))),
@@ -87,6 +87,7 @@ function trackList(tracks, { play = (t) => player.play(tracks, t), note, menu, l
 }
 
 const albumCard = (a) => h("a.card", { href: link("album", a.name) }, cover(a.art, a.name, 512, "art"), h("b", null, a.name), h("small", null, a.artist));
+const appleCard = (a) => h("a.card", { href: link("apple", a.id) }, cover(a.art, a.name, 512, "art"), h("b", null, a.name), h("small", null, a.year ? `${a.artist}、${a.year}年` : a.artist));
 const artistCard = (a) => h("a.card", { href: link("artist", a.name) }, cover(a.image ?? a.art, a.name, a.image ? 400 : 512, "art"), h("b", null, a.name));
 const playlistCard = (p) => {
   const first = byKeys(p.tracks).find((t) => t.art);
@@ -99,6 +100,18 @@ const mvCard = (t, list) => h("button.card.wide", { onclick: () => watch(t, list
 
 const shelf = (cards) => h("div.shelf", null, cards);
 const grid = (cards, kind = "") => h("div.grid", { className: `grid ${kind}` }, cards);
+/** A section that appears once its content has arrived from Apple. The page is complete without it. */
+function later(title, promise, show) {
+  const el = h("section", { hidden: true });
+  promise.then((found) => {
+    const content = found && show(found);
+    if (!content) return;
+    el.append(h("div.head", null, h("h2", null, title)), content);
+    el.hidden = false;
+    markPlaying();
+  }).catch(() => {}); // offline, or asked too often
+  return el;
+}
 const section = (title, content, href) => h("section", null,
   h("div.head", null, h("h2", null, title), href && h("a", { href }, "すべて見る")), content);
 export const empty = (text, ...actions) => h("div.empty", null, h("p", null, text), actions);
@@ -111,6 +124,7 @@ function totalTime(tracks) {
 }
 
 function pageHead({ art, size, title, sub, tracks, actions = [] }) {
+  if (!bridge) tracks = tracks.filter((t) => !t.apple); // a browser cannot play those
   return h("header.lead", null, cover(art, title, size, "art"),
     h("div", null, h("h1", null, title), h("p.sub", null, sub),
       h("div.actions", null,
@@ -135,6 +149,7 @@ function openMenu(anchor, track, extra = []) {
     queued && item("再生待ちの最後に追加", () => { player.enqueue([track], false); toast("再生待ちに追加しました"); }),
     ...extra.map(([label, run]) => item(label, run)),
     store.admin && !outsider && item("曲の情報を編集", () => (location.hash = link("admin", "track", track.key))),
+    store.admin && !outsider && item(track.lrc ? "歌詞を編集" : "歌詞を付ける", () => (location.hash = link("admin", "lyrics", track.key))),
     store.admin && !outsider && item("曲を削除", () => attempt(() => removeTracks([track], `「${track.title}」`))),
     ...(outsider ? Object.entries(SERVICES).map(([name, url]) => item(`${name}で開く`, () => open(url(track), "_blank", "noreferrer"))) : []),
     track.key && h("hr"),
@@ -271,6 +286,11 @@ async function home() {
       hot.length > 0 && section("今週よく聴かれている曲", trackList(hot, { lead: "both", note: (t) => `${plays.get(t.key)}回` }), "#/ranking/tracks/7/all"),
       recent.length > 0 && section("最近聴いた曲", trackList(recent, { note: () => "" }), "#/history/me")),
     section("ステーション", shelf(stations(always.tracks).filter(Boolean))),
+    later("iTunes Storeで売れている曲", topSongs(), (found) => {
+      const list = preferOwn(found, cat.tracks);
+      return list.length > 0 && shelf(list.map((t) => h("button.card", { onclick: () => player.play(list, t), "aria-label": `${t.title}（${t.artist}）を再生` },
+        cover(t.art, t.title, 512, "art"), h("b", null, t.title), h("small", null, t.artist))));
+    }),
     byMonth.length > 0 && section("月ごとのプレイリスト", shelf(byMonth.slice(0, 12).map(monthCard)), "#/months"),
     videos.length > 0 && section("MV", shelf(videos.slice(0, 12).map((t) => mvCard(t, videos))), "#/mv"),
     store.playlists.length > 0 && section("プレイリスト", shelf(store.playlists.map(playlistCard)), "#/library/playlists"),
@@ -294,6 +314,7 @@ let service = saved("service", "Apple Music");
 let asked = ""; // the text the list on screen belongs to
 const outside = h(bridge ? "div" : "section", { hidden: true });
 const jump = button("ほかのサービスの曲へ", null, () => outside.scrollIntoView(), { hidden: true, className: "btn jump" }); // our own matches can fill many screens
+const beyond = h("div"); // Apple's albums and artists, below all songs
 let own = []; // the songs of our own above them
 let songs = [];
 const playFound = (track) => player.play([...own, ...songs], track);
@@ -318,7 +339,9 @@ function lookOutside(text) {
   clearTimeout(typing);
   outside.hidden = text.length < 2;
   jump.hidden = outside.hidden || Boolean(bridge);
+  if (outside.hidden) beyond.replaceChildren();
   if (outside.hidden || text === asked) return;
+  beyond.replaceChildren();
   if (bridge) {
     asked = "";
     songs = [];
@@ -326,9 +349,15 @@ function lookOutside(text) {
   }
   typing = setTimeout(async () => { // Apple allows about 20 searches a minute
     asked = text;
-    const found = await findSongs(text).catch(() => null);
+    const found = await findMusic(text).catch(() => null);
     if (asked !== text) return;
-    songs = bridge ? unowned(found ?? [], cat.tracks) : found ?? [];
+    songs = bridge ? unowned(found?.songs ?? [], cat.tracks) : found?.songs ?? [];
+    const albums = (found?.albums ?? []).filter((a) => ![...cat.albums.keys()].some((name) => sameAlbum(name, a.name)));
+    const artists = (found?.artists ?? []).filter((a) => !cat.artists.has(a.name));
+    beyond.replaceChildren(...[
+      albums.length > 0 && section("Apple Musicのアルバム", shelf(albums.slice(0, 24).map(appleCard))),
+      artists.length > 0 && section("Apple Musicのアーティスト", h("p.bill.few", null, artists.slice(0, 12).flatMap((a) => [h("a", { href: link("artist", a.name) }, a.name), " "]))),
+    ].filter(Boolean));
     showOutside(!found ? "検索できませんでした。少し待ってからやり直してください。" : !songs.length && (bridge ? "Apple Musicの曲は見つかりませんでした。" : "見つかりませんでした。"));
     if (!found) asked = "";
   }, 600);
@@ -376,7 +405,7 @@ function search() {
   input.oninput = update;
   update();
   queueMicrotask(() => matchMedia("(pointer: fine)").matches && input.focus());
-  return bridge ? [input, results] : [input, jump, results, outside];
+  return bridge ? [input, results, beyond] : [input, jump, results, outside, beyond];
 }
 
 const SORTS = {
@@ -413,7 +442,7 @@ function library(tab = "tracks") {
     liked() {
       const tracks = byKeys(store.likedIds("track"));
       const albums = store.likedIds("album").map((a) => cat.albums.get(a)).filter(Boolean);
-      const artists = store.likedIds("artist").map((a) => cat.artists.get(a)).filter(Boolean);
+      const artists = store.likedIds("artist").map((name) => cat.artists.get(name) ?? { name }); // those from Apple Music have no picture
       if (!tracks.length && !albums.length && !artists.length) return empty("ハートを押した曲、アルバム、アーティストがここに並びます。");
       return h("div", null,
         artists.length > 0 && section("アーティスト", shelf(artists.map(artistCard))),
@@ -434,7 +463,31 @@ function album(name) {
     pageHead({ art: a.art, size: 512, title: a.name, tracks: a.tracks, actions: [likeButton("album", a.name), editLink("album", a.name)],
       sub: [cat.artists.has(a.artist) ? h("a", { href: link("artist", a.artist) }, a.artist) : a.artist, h("br"), `${a.year ? `${a.year}年、` : ""}${a.tracks.length}曲、${totalTime(a.tracks)}`] }),
     trackList(a.tracks, { lead: "number", note: () => "" }),
+    later("このアルバムのほかの曲", findAlbumByName(a.name, a.tracks[0].artists[0] ?? ""), (found) => {
+      const rest = unowned(found.songs, cat.tracks);
+      return rest.length > 0 && trackList(rest);
+    }),
     more.length > 0 && section("同じアーティストのアルバム", shelf(more.map(albumCard))),
+  ];
+}
+
+/** An album from Apple's catalogue. Songs that are also in the library play from there. */
+async function apple(id) {
+  const a = /^\d+$/.test(id ?? "") && await findAlbum(id);
+  if (!a) return null;
+  const tracks = preferOwn(a.songs, cat.tracks), have = tracks.filter((t) => !t.apple).length;
+  return [
+    pageHead({ art: a.art, size: 512, title: a.name, tracks,
+      sub: [h("a", { href: link("artist", a.artist) }, a.artist), h("br"), `${a.year ? `${a.year}年、` : ""}${tracks.length}曲、${totalTime(tracks)}${have ? `（${have}曲はライブラリの曲）` : ""}`],
+      actions: [
+        button("プレイリストに保存", "plus", () => attempt(async () => {
+          for (const t of tracks) await store.keep(t);
+          location.hash = link("playlist", await store.createPlaylist(a.name.slice(0, 80), tracks.map((t) => t.key)));
+          toast("保存しました");
+        })),
+        !bridge && h("a.btn", { href: `https://music.apple.com/jp/album/${a.id}`, target: "_blank", rel: "noreferrer" }, "Apple Musicで開く"),
+      ] }),
+    trackList(tracks, { lead: "number", note: (t) => (t.apple ? "Apple Music" : "") }),
   ];
 }
 
@@ -463,9 +516,31 @@ function about({ name, edit }) {
   return el;
 }
 
+/** What Apple has beyond the library: the artist's best known songs and the albums that are not here. */
+const beyondLibrary = (found) => [
+  later("Apple Musicでの人気曲", found, (f) => f.songs.length > 0 && trackList(preferOwn(f.songs, cat.tracks).slice(0, 10))),
+  later("Apple Musicのアルバム", found, (f) => {
+    const more = f.albums.filter((x) => ![...cat.albums.keys()].some((n) => sameAlbum(n, x.name)));
+    return more.length > 0 && shelf(more.map(appleCard));
+  }),
+];
+
+/** An artist without songs in the library. */
+async function visitor(name) {
+  const found = await findArtist(name);
+  if (!found) return null;
+  const tracks = preferOwn(found.songs, cat.tracks);
+  return [
+    pageHead({ art: found.albums[0]?.art, size: 512, title: found.name, tracks, sub: [found.genre, h("br"), `Apple Musicにアルバム${found.albums.length}枚`],
+      actions: [likeButton("artist", found.name)] }),
+    ...beyondLibrary(Promise.resolve(found)),
+    about({ name: found.name, edit: {} }),
+  ];
+}
+
 async function artist(name) {
   const a = cat.artists.get(name);
-  if (!a) return null;
+  if (!a) return visitor(name);
   const { tracks: counts } = await api("ranking?who=all");
   const plays = new Map(counts.map((c) => [c.key, c.n]));
   const top = a.tracks.filter((t) => plays.has(t.key)).sort((x, y) => plays.get(y.key) - plays.get(x.key)).slice(0, 5);
@@ -474,8 +549,9 @@ async function artist(name) {
       actions: [button("ステーション", null, () => tune(a.name, [[a.name, 1]])), likeButton("artist", a.name), editLink("artist", a.name)], sub: `${a.tracks.length}曲、アルバム${a.albums.size}枚` }),
     top.length > 0 && section("よく聴かれている曲", trackList(top, { note: (t) => `${plays.get(t.key)}回` })),
     a.albums.size > 0 && section("アルバム", shelf([...a.albums].sort((x, y) => (y.year ?? 0) - (x.year ?? 0) || y.added - x.added).map(albumCard))),
+    ...beyondLibrary(findArtist(name)),
     about(a),
-    section("すべての曲", trackList(a.tracks)),
+    section("ライブラリの曲", trackList(a.tracks)),
   ];
 }
 
@@ -595,6 +671,23 @@ function queue() {
   ];
 }
 
+/** The key for other music apps, see functions/rest/. */
+function streaming() {
+  const box = h("div");
+  const show = ({ key }) => box.replaceChildren(
+    h("p.hint", null, "Subsonic対応の音楽アプリ（Symfonium、Feishin、Tempoなど）から、R2の曲を再生できます。キーを知っている人は、あなたとして曲を聴いてプレイリストを変えられます。"),
+    ...(key ? [
+      h("dl.facts", null, [["サーバー", location.origin], ["ユーザー名", store.name], ["パスワード（キー）", key]].map(([k, v]) => h("div", null, h("dt", null, k), h("dd", null, h("code", null, v),
+        button("コピー", null, () => attempt(async () => { await navigator.clipboard.writeText(v); toast(`${k}をコピーしました`); })))))),
+      h("div.actions", null,
+        button("キーを作り直す", null, async () => { if (await ask("キーを作り直しますか？いま接続しているアプリは、新しいキーを入れるまで使えなくなります。", "作り直す")) change("POST"); }),
+        button("やめる", null, async () => { if (await ask("ほかのアプリからの接続をやめますか？いまのキーは使えなくなります。", "やめる")) change("DELETE"); })),
+    ] : [button("接続用のキーを作る", null, () => change("POST"))]));
+  const change = (method) => attempt(async () => show(await api("key", method)));
+  change("GET");
+  return section("ほかの音楽アプリで聴く（配信API）", box);
+}
+
 async function account() {
   const all = await api("ranking");
   const total = all.tracks.reduce((sum, t) => sum + t.n, 0);
@@ -615,17 +708,25 @@ async function account() {
       h("span", null, h("b", null, "再生履歴をみんなに共有する"), h("small", null, "オフにすると、過去の分も含めて「みんな」の履歴とランキングに出なくなります。"))),
       store.github === null ? "" : store.github ? h("p.hint", null, "GitHubと連携済みです。GitHubでもログインできます。")
         : button("GitHubと連携する", "github", () => attempt(goToGithub)))),
-    bridge && section("Apple Music", phone ? h("div", null,
-      h("p.hint", null, "検索で出てくるApple Musicの曲を、最後まで聴けるようにします。ログインはAppleのページで行います。"),
-      button("Apple Musicを開いてログイン", null, () => bridge.postMessage("apple"))) : h("div", null,
-      h("p.hint", null, "ログイン済みのブラウザのApple Musicで再生します。拡張機能を一度入れてください（ZenなどFirefox系）。"),
-      h("a.btn", { href: "/ame-apple.xpi" }, "ブラウザに拡張機能を入れる"))),
+    bridge && section("Apple MusicとSpotify", h("div", null,
+      h("p.hint", null, "ライブラリにない曲は、ここで選んだサービスが再生します。"),
+      h("select", { "aria-label": "再生に使うサービス", onchange: (e) => save("source", e.target.value) },
+        Object.entries(phone ? { apple: "AMEの中のApple Music", "apple-app": "Apple Musicのアプリ", spotify: "Spotifyのアプリ" }
+          : { apple: "Apple Music（使えないときはSpotify）", spotify: "Spotify（使えないときはApple Music）" })
+          .map(([value, label]) => h("option", { value, selected: value === saved("source", "apple") }, label))),
+      ...(phone ? [
+        h("p.hint", null, "AMEの中で最後まで聴くにはApple Musicへのログインが必要です。ログインはAppleのページで行います。うまくいかないときは、上でアプリを選んでください。"),
+        h("div.actions", null, button("Apple Musicを開いてログイン", null, () => bridge.postMessage("apple")),
+          button("不具合の記録をコピー", null, () => bridge.postMessage("log")))]
+        : [h("p.hint", null, "ログイン済みのブラウザのタブで再生します。拡張機能を一度入れてください（ZenなどFirefox系）。Spotifyには3.0から対応したので、前のものを入れた場合も入れ直してください。"),
+          h("a.btn", { href: "/ame-apple.xpi" }, "ブラウザに拡張機能を入れる")]))),
+    streaming(),
     store.admin && h("p.phone-only", null, h("a.btn", { href: "#/admin" }, "管理画面を開く")),
     button("ログアウト", null, () => attempt(async () => { await api("auth/logout", "POST"); store.dispatchEvent(new Event("signed-out")); })),
   ];
 }
 
-export const views = { home, search, mv, library, album, artist, playlist, ranking, history, queue, account, months };
+export const views = { home, search, mv, library, album, apple, artist, playlist, ranking, history, queue, account, months };
 
 /** Highlights the playing track wherever it is listed. */
 export function markPlaying() {

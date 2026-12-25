@@ -9,6 +9,7 @@
   <string name="ame_like">お気に入りに追加</string>
   <string name="ame_unlike">お気に入りから外す</string>
   <string name="ame_back">← AME Musicに戻る</string>
+  <string name="ame_copied">不具合の記録をコピーしました</string>
   <string name="ame_offline">AME Musicにつながりません。通信状況を確認してください。</string>
   <string name="ame_again">もう一度つなぐ</string>
   <string name="ame_pick_a_song">曲を選んでください</string>

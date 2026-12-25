@@ -1,6 +1,6 @@
 import assert from "node:assert/strict";
 import test from "node:test";
-import { renameArtist, buildCatalog, splitArtists, station, tally, unowned } from "../public/catalog.js";
+import { renameArtist, buildCatalog, splitArtists, station, tally, preferOwn, unowned } from "../public/catalog.js";
 
 const track = (key, artist, album) => ({ key, title: key, artist, album, art: null, added: 1 });
 
@@ -87,4 +87,9 @@ test("songs from Apple Music: known by key, not part of the library, and hidden 
   const found = [["LEMON", "米津 玄師"], ["青と夏", "Mrs. GREEN APPLE"], ["感電", "米津玄師"], ["感電", "米津玄師"], ["Lemon", "Someone"]]
     .map(([title, artist]) => ({ title, artist, artists: splitArtists(artist) }));
   assert.deepEqual(unowned(found, c.tracks), [found[2], found[4]]);
+});
+
+test("preferOwn: a song that we have plays from our own file, once", () => {
+  const own = { title: "群青", artists: ["YOASOBI"] }, other = { title: "夜に駆ける", artists: ["YOASOBI"] };
+  assert.deepEqual(preferOwn([{ title: "群青 ", artists: ["YOASOBI"] }, other, { title: "群青", artists: ["yoasobi"] }], [own]), [own, other]);
 });

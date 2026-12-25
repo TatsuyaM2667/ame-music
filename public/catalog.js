@@ -27,7 +27,7 @@ export function buildCatalog({ tracks: files, artists: images = {} }, edits = { 
       continue;
     }
     // The same objects are updated on every build, so the play queue shows edits too.
-    t.orig ??= { title: t.title, artist: t.artist, album: t.album, art: t.art, no: t.no, year: t.year, removed: undefined };
+    t.orig ??= { title: t.title, artist: t.artist, album: t.album, art: t.art, no: t.no, year: t.year, lrc: t.lrc, lrcFrom: undefined, removed: undefined };
     Object.assign(t, t.orig, edits.tracks[t.key]);
     t.artists = splitArtists(t.artist);
     if (t.apple) { // known for likes, playlists and history, but not one of our files
@@ -67,7 +67,7 @@ export function buildCatalog({ tracks: files, artists: images = {} }, edits = { 
   return { tracks, removed, byKey, albums, artists, photos: images };
 }
 
-const fold = (text) => text.normalize("NFKC").toLowerCase().replace(/\s/g, "");
+export const fold = (text) => text.normalize("NFKC").toLowerCase().replace(/\s/g, "");
 
 /** The found songs that are not in the library yet, each once: services list a song again for every album it is on. */
 export function unowned(found, tracks) {
@@ -78,6 +78,12 @@ export function unowned(found, tracks) {
     for (const n of names(s)) seen.add(n);
     return true;
   });
+}
+
+/** Puts our own files in place of the found songs that we have, so that those play from the library. */
+export function preferOwn(found, tracks) {
+  const own = new Map(tracks.flatMap((t) => t.artists.map((a) => [fold(`${a}\0${t.title}`), t])));
+  return [...new Set(found.map((s) => s.artists.map((a) => own.get(fold(`${a}\0${s.title}`))).find(Boolean) ?? s))];
 }
 
 /** Sums per-track counts [{ key, n }] by whatever names `namesOf` gives a track, highest first. */

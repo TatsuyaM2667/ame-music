@@ -1,7 +1,7 @@
 import { body, fail, isKey, json, randomHex } from "../../../server/lib.js";
 import { FIELDS } from "./tracks.js";
 
-const TYPES = { mp3: "audio/mpeg", m4a: "audio/mp4", flac: "audio/flac", ogg: "audio/ogg", opus: "audio/ogg", wav: "audio/wav" };
+export const TYPES = { mp3: "audio/mpeg", m4a: "audio/mp4", flac: "audio/flac", ogg: "audio/ogg", opus: "audio/ogg", wav: "audio/wav" };
 const KEY = /^ame-music\/songs\/[0-9a-f]{32}\.[a-z0-9]+$/;
 const lyricsOf = (key) => key.replace(/\w+$/, "lrc");
 
@@ -33,9 +33,10 @@ export async function onRequestDelete({ request, env }) {
   if (!Array.isArray(keys) || keys.length > 2000 || !keys.every(isKey)) return fail(400, "削除する曲が正しくありません");
   const list = JSON.stringify(keys);
   const within = "IN (SELECT value FROM json_each(?))";
-  const [added, covers] = await env.DB.batch([
+  const [added, covers, lyrics] = await env.DB.batch([
     env.DB.prepare(`SELECT data FROM songs WHERE key ${within} AND data ->> '$.apple' IS NULL`).bind(list),
     env.DB.prepare(`SELECT data ->> '$.art' AS id FROM songs WHERE key ${within} UNION SELECT data ->> '$.art' FROM track_edits WHERE key ${within}`).bind(list, list),
+    env.DB.prepare(`SELECT data ->> '$.lrc' AS key FROM track_edits WHERE key ${within} AND data ->> '$.lrc' IS NOT NULL`).bind(list),
   ]);
   const library = await env.MUSIC.get(env.LIBRARY_KEY ?? "library.json");
   if (!library) return fail(404, "曲の一覧が見つかりません");
@@ -48,7 +49,7 @@ export async function onRequestDelete({ request, env }) {
   const filesOf = (t) => [t.key, t.lrc, t.mv].filter(Boolean);
   const needed = new Set(tracks.filter((t) => !chosen.has(t.key)).flatMap(filesOf));
   // The files go first: if anything fails after that, the song is still listed and can be deleted again.
-  await deleteFiles(env, songs.flatMap(filesOf).filter((f) => !needed.has(f)));
+  await deleteFiles(env, [...songs.flatMap(filesOf), ...lyrics.results.map((r) => r.key)].filter((f) => !needed.has(f)));
   const deleted = JSON.stringify(songs.map((t) => t.key));
   const results = await env.DB.batch([
     env.DB.prepare(`DELETE FROM songs WHERE key ${within}`).bind(deleted),

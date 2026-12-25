@@ -1,8 +1,8 @@
-// Songs that something else plays: Apple Music's web player, reported as "ame-web" events by native/web.zig or the phone
+// Songs that something else plays: Apple Music's or Spotify's web player, reported as "ame-web" events by native/web.zig or the phone
 // app, and other apps on this PC, reported as "ame-players" events by native/mpris.zig. Both carry out commands sent back.
 import { toast } from "./dom.js";
-import { bridge, phone, player } from "./player.js";
-import { serviceOf } from "./services.js";
+import { bridge, phone, player, saved } from "./player.js";
+import { SERVICES, serviceOf } from "./services.js";
 import { api, store } from "./store.js";
 
 const now = () => performance.now() / 1000;
@@ -29,7 +29,7 @@ class RemoteTrack {
   }
 
   send(command, value = 0) {
-    bridge.postMessage(`${this.id} ${command} ${value} ${this.track}`);
+    bridge.postMessage(`${this.id.startsWith("web") ? "web" : this.id} ${command} ${value} ${this.track}`);
   }
 }
 
@@ -59,29 +59,88 @@ function show(track) {
   player.emit("state");
 }
 
-// ---- Songs of our queue that Apple Music plays for us --------------------
+// ---- Songs of our queue that a web player plays for us -------------------
 
-let web = null; // the last report from Apple Music's web player, see extension/apple.js; null while it is not there
-const order = (command, text) => bridge.postMessage(`web ${command} 0 ${text}`);
+const NAMES = { apple: "Apple Music", spotify: "Spotify" };
+let webs = {}; // the last report of each web player, see extension/; without the ones that are not there
+const order = (command, text) => bridge.postMessage(`web ${command} 0 ${text}`); // a text with "/" in front is for Spotify
+const wait = (ms) => new Promise((done) => setTimeout(done, ms));
+const isAd = (report) => Boolean(report?.playing && report.track.includes("/ad/")); // Spotify's free plan
 
-/** Whether Apple Music has started the song it was asked for. */
-export const accepts = (song, report) => Boolean(song?.apple && !song.as && report?.playing && report.track === song.apple);
+/** Whether the web player has started the song it was asked for. `song.by` is the service that was asked. */
+export function accepts(song, report) {
+  if (!song?.apple || song.as || !report?.playing || report.service !== song.by) return false;
+  if (report.service === "spotify") return report.track === `/track/${song.spotify}`;
+  return report.track === song.apple && (song.preview || !report.signedOut);
+}
 
-/** Asks until the song plays: the web player may have to load first. */
+let turn = 0;
+/** Tries the services one after the other: the chosen one, the other one, and at last Apple's 90 seconds for those without a login. */
 player.addEventListener("order", async () => {
-  const song = player.current;
+  const song = player.current, mine = ++turn, over = () => mine !== turn || player.current !== song || song.as;
   song.as = null;
-  for (let i = 0; i < 10; i++) {
-    order("Open", song.apple);
-    if (i > 0 && web && !web.clicked) toast("ブラウザのApple Musicのタブを一度クリックしてください。音を出す許可になります"); // browsers' autoplay rule
-    else if (i === 1) toast("Apple Musicの準備を待っています");
-    await new Promise((done) => setTimeout(done, 3000));
-    if (player.current !== song || song.as) return;
+  const source = saved("source", "apple");
+  if (phone && source !== "apple") { // the app of the service plays it, out of our sight
+    return bridge.postMessage(`outside ${JSON.stringify({ app: source, title: song.title, artist: song.artist, url: SERVICES[source === "spotify" ? "Spotify" : "Apple Music"](song) })}`);
   }
-  if (web) toast("Apple Musicで再生できませんでした。配信が終わった曲かもしれません");
-  else toast(phone ? "Apple Musicにつながりません。通信状況を確認してください" : "Apple Musicにつながりません。アカウントの画面から、ブラウザに拡張機能を入れてください");
+  const ways = phone ? [] : source === "spotify" ? ["spotify", "apple"] : ["apple", "spotify"];
+  for (const way of [...ways, "preview"]) {
+    song.preview = way === "preview";
+    song.by = way === "spotify" ? "spotify" : "apple";
+    await (way === "spotify" ? askSpotify : askApple)(song, over);
+    if (over()) return;
+  }
+  toast(phone ? (webs.apple ? "Apple Musicで再生できませんでした。アカウントの画面で、再生に使うアプリを選べます" : "Apple Musicにつながりません。通信状況を確認してください")
+    : Object.keys(webs).length ? "再生できませんでした。ブラウザのApple MusicかSpotifyのタブを確認してください" : "ブラウザにつながりません。アカウントの画面から、拡張機能を入れてください");
 });
 
+const nudge = (i, service) => {
+  if (i > 0 && webs[service] && !webs[service].clicked) toast(`ブラウザの${NAMES[service]}のタブを一度クリックしてください。音を出す許可になります`); // browsers' autoplay rule
+  else if (i === 1) toast(`${NAMES[service]}の準備を待っています`);
+};
+
+/** Asks until the song plays: the web player may have to load first. */
+async function askApple(song, over) {
+  const useless = () => !song.preview && webs.apple?.signedOut;
+  for (let i = 0; i < (phone ? 10 : 5) && !useless(); i++) {
+    order("Open", song.apple);
+    nudge(i, "apple");
+    for (let n = 0; n < 12 && !over() && !useless(); n++) await wait(250);
+    if (over()) return;
+  }
+  if (useless() && webs.apple.playing) order("Pause", song.apple); // the preview that started meanwhile
+}
+
+/** Has Spotify's page look the song up by its names, then plays what it found. */
+async function askSpotify(song, over) {
+  const ask = `/${encodeURIComponent(JSON.stringify([song.title, song.artists?.[0] ?? song.artist]))}`;
+  for (let i = 0; song.spotify === undefined && i < 6; i++) {
+    order("Find", ask); // again, in case the tab was still loading
+    nudge(i, "spotify");
+    for (let n = 0; n < 12 && !over() && webs.spotify?.found?.ask !== ask; n++) await wait(250);
+    if (over()) return;
+    if (webs.spotify?.found?.ask === ask) song.spotify = webs.spotify.found.id;
+  }
+  if (!song.spotify) {
+    song.spotify = undefined; // asks again next time
+    return;
+  }
+  let told = false;
+  for (let i = 0; i < 6;) {
+    if (webs.spotify?.signedOut) return toast("ブラウザのSpotifyにログインすると、Spotifyでも再生できます");
+    if (isAd(webs.spotify)) {
+      if (!told) toast("Spotifyの広告のあとに再生します");
+      told = true;
+    } else {
+      order("Open", `/track/${song.spotify}`);
+      nudge(i++, "spotify");
+    }
+    for (let n = 0; n < 12 && !over(); n++) await wait(250);
+    if (over()) return;
+  }
+}
+
+const left = () => player.remote.duration - player.remote.time;
 let counted = now();
 setInterval(() => {
   const passed = now() - counted; // a hidden page is woken up less often
@@ -91,36 +150,48 @@ setInterval(() => {
   if (song.heard < enough && (song.heard += passed) >= enough) { // counts like our own songs, see countPlays
     store.keep(song).then(() => api("plays", "POST", { key: song.key })).catch(() => {});
   }
-}, 1000);
+  // Moves on just before the end, or Spotify would start a song of its own choice.
+  if (song.by === "spotify" && player.remote.duration && left() < 0.7) player.next(true);
+}, 200);
 
 let players = []; // the last MPRIS reports
 addEventListener("ame-players", ({ detail }) => take(players = detail));
 addEventListener("ame-web", ({ detail }) => {
-  const before = web;
-  web = detail ? JSON.parse(detail) : null;
-  const over = web?.ended && !before?.ended && player.current?.as === web.track;
+  if (!detail) webs = {}; // the browser is gone
+  else {
+    const report = { service: "apple", ...JSON.parse(detail) }, before = webs[report.service];
+    if (report.title === undefined) delete webs[report.service]; // its tab was closed
+    else webs[report.service] = report;
+    if (report.ended && !before?.ended && player.current?.as === report.track) {
+      take(players);
+      return player.next(true);
+    }
+  }
   take(players);
-  if (over) player.next(true);
 });
 
-/** The browser announces the web player's song as well; the add-on's report knows more. */
+/** The browser announces a web player's song as well; the add-on's report knows more. */
 export function withWeb(reports, page) {
   if (!page?.title) return reports;
-  return [...reports.filter((r) => r.title !== page.title && serviceOf(r.url) !== "Apple Music"),
-    { ...page, id: "web", app: "Apple Music", url: "https://music.apple.com/" }];
+  const app = NAMES[page.service];
+  return [...reports.filter((r) => r.title !== page.title && serviceOf(r.url) !== app),
+    { ...page, id: page.service === "spotify" ? "web-spotify" : "web", app, url: SERVICES[app]({ ...page, apple: undefined }) }];
 }
 
 let invited = false;
 function take(reports) {
+  const ending = player.remote && player.ours && player.remote.duration > 0 && left() < 3;
   const playing = new Set(others.filter((t) => t.playing).map((t) => t.id));
-  others = merge(others, withWeb(reports, web));
-  const song = player.current;
+  others = merge(others, Object.values(webs).reduce(withWeb, reports));
+  const song = player.current, web = Object.values(webs).find((w) => accepts(song, w));
   let started = others.find((t) => t.playing && !playing.has(t.id));
-  if (accepts(song, web)) {
-    started = others.find((t) => t.id === "web");
-    song.as = started.track;
+  if (web) {
+    started = others.find((t) => t.service === web.service) ?? started;
+    song.as = web.track;
     if (web.signedOut && !invited) toast(phone ? "試聴です。アカウントの画面からApple Musicにログインすると、最後まで聴けます" : "試聴です。ブラウザのApple Musicにログインすると、最後まで聴けます");
     invited = web.signedOut;
+  } else if (ending && song.by === "spotify" && song.as && webs.spotify && webs.spotify.track !== song.as) {
+    return player.next(true); // it ended between two looks at the clock
   }
   if (started && !first) { // one thing plays at a time
     player.media.pause();

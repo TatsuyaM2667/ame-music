@@ -31,6 +31,47 @@ export async function listFiles(env) {
   return files;
 }
 
+/** Sends an object from R2, whole or the range that was asked for. */
+export async function sendFile(request, env, key) {
+  // Passing the request headers lets R2 answer Range requests, which <audio> needs for seeking.
+  const obj = await env.MUSIC.get(key, { range: request.headers });
+  if (!obj) return new Response("not found", { status: 404 });
+
+  const headers = new Headers();
+  obj.writeHttpMetadata(headers);
+  // Some videos were uploaded without a type, and Safari refuses to play those.
+  if (!headers.has("content-type") && key.endsWith(".mp4")) headers.set("content-type", "video/mp4");
+  headers.set("etag", obj.httpEtag);
+  headers.set("accept-ranges", "bytes");
+  headers.set("cache-control", "private, max-age=86400");
+
+  // R2 may return range fields set to undefined, so check values rather than key presence.
+  const r = obj.range ?? {};
+  if (!request.headers.has("range") || (r.offset === undefined && r.length === undefined && r.suffix === undefined)) {
+    headers.set("content-length", String(obj.size));
+    return new Response(obj.body, { headers });
+  }
+  const length = r.suffix !== undefined ? Math.min(r.suffix, obj.size) : (r.length ?? obj.size - (r.offset ?? 0));
+  const offset = r.suffix !== undefined ? obj.size - length : (r.offset ?? 0);
+  headers.set("content-range", `bytes ${offset}-${offset + length - 1}/${obj.size}`);
+  headers.set("content-length", String(length));
+  return new Response(obj.body, { status: 206, headers });
+}
+
+/** What administrators changed. public/catalog.js lays it over library.json. */
+export async function readEdits(env) {
+  const [tracks, artists, songs] = await env.DB.batch([
+    env.DB.prepare("SELECT key, data FROM track_edits"),
+    env.DB.prepare("SELECT name, edit FROM artists"),
+    env.DB.prepare("SELECT data FROM songs"),
+  ]);
+  return {
+    tracks: Object.fromEntries(tracks.results.map((r) => [r.key, JSON.parse(r.data)])),
+    artists: Object.fromEntries(artists.results.map((r) => [r.name, JSON.parse(r.edit)])),
+    songs: songs.results.map((r) => JSON.parse(r.data)),
+  };
+}
+
 /** Id of a picture: a file in public/art ("artist-..." for photos), or "u/..." for one added on the admin page. */
 export const isArt = (v) => typeof v === "string" && /^(u\/|artist-)?[0-9a-f]{16}$/.test(v);
 

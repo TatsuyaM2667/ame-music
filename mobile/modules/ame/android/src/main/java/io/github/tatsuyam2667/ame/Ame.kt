@@ -2,18 +2,24 @@ package io.github.tatsuyam2667.ame
 
 import android.annotation.SuppressLint
 import android.app.Activity
+import android.app.SearchManager
 import android.content.ActivityNotFoundException
+import android.content.ClipData
+import android.content.ClipboardManager
 import android.content.Context
 import android.content.Intent
 import android.content.MutableContextWrapper
 import android.graphics.Color
 import android.net.Uri
+import android.os.Build
 import android.os.Handler
 import android.os.Looper
+import android.provider.MediaStore
 import android.util.Log
 import android.view.Gravity
 import android.view.View
 import android.view.ViewGroup
+import android.webkit.ConsoleMessage
 import android.webkit.CookieManager
 import android.webkit.PermissionRequest
 import android.webkit.RenderProcessGoneDetail
@@ -21,14 +27,20 @@ import android.webkit.ValueCallback
 import android.webkit.WebChromeClient
 import android.webkit.WebResourceError
 import android.webkit.WebResourceRequest
+import android.webkit.WebResourceResponse
 import android.webkit.WebSettings
 import android.webkit.WebView
 import android.webkit.WebViewClient
 import android.widget.FrameLayout
 import android.widget.LinearLayout
 import android.widget.TextView
+import android.widget.Toast
+import androidx.webkit.UserAgentMetadata
+import androidx.webkit.WebSettingsCompat
 import androidx.webkit.WebViewCompat
+import androidx.webkit.WebViewFeature
 import org.json.JSONObject
+import java.io.File
 
 private const val APPLE = "https://music.apple.com"
 
@@ -57,6 +69,30 @@ object Ame {
     app = context.applicationContext
     home = app.getString(R.string.ame_site)
     State.load(app)
+    val usual = Thread.getDefaultUncaughtExceptionHandler()
+    Thread.setDefaultUncaughtExceptionHandler { thread, error ->
+      runCatching { File(app.filesDir, "crash.txt").writeText(Log.getStackTraceString(error).take(6000)) }
+      usual?.uncaughtException(thread, error)
+    }
+  }
+
+  // ---- A record of what went wrong, for the user to copy --------------------
+
+  private val notes = ArrayDeque<String>()
+
+  /** Addresses lose what follows "?": it can name an account or carry a token. */
+  private fun note(text: String) {
+    if (notes.size == 60) notes.removeFirst()
+    notes += text.replace(Regex("[?#]\\S*"), "").take(300)
+  }
+
+  private fun copyNotes() {
+    val crash = File(app.filesDir, "crash.txt").takeIf { it.exists() }?.readText() ?: ""
+    val about = "AME Music ${app.packageManager.getPackageInfo(app.packageName, 0).versionName}, Android ${Build.VERSION.RELEASE}, " +
+      "${Build.MODEL}, WebView ${WebViewCompat.getCurrentWebViewPackage(app)?.versionName}"
+    val text = listOf(about, notes.joinToString("\n"), crash).filter { it.isNotEmpty() }.joinToString("\n\n")
+    app.getSystemService(ClipboardManager::class.java).setPrimaryClip(ClipData.newPlainText("AME Music", text))
+    Toast.makeText(app, R.string.ame_copied, Toast.LENGTH_SHORT).show()
   }
 
   // ---- The window ---------------------------------------------------------
@@ -137,6 +173,8 @@ object Ame {
       }
       "web" -> if (apple != null || rest.startsWith("Open ")) command(rest)
       "apple" -> showApple()
+      "log" -> copyNotes()
+      "outside" -> playOutside(JSONObject(rest))
       "ready" -> {
         ready = true
         for ((name, value) in held.toList()) ask(name, value)
@@ -150,16 +188,51 @@ object Ame {
     }
   }
 
+  /** Hands a song to Spotify's or Apple Music's own app. Without the app its web page opens. */
+  private fun playOutside(song: JSONObject) {
+    val title = song.getString("title")
+    val artist = song.getString("artist")
+    val page = Uri.parse(song.getString("url"))
+    val intents = listOf(
+      if (song.getString("app") == "spotify") Intent(MediaStore.INTENT_ACTION_MEDIA_PLAY_FROM_SEARCH).setPackage("com.spotify.music")
+        .putExtra(MediaStore.EXTRA_MEDIA_FOCUS, "vnd.android.cursor.item/audio").putExtra(MediaStore.EXTRA_MEDIA_TITLE, title)
+        .putExtra(MediaStore.EXTRA_MEDIA_ARTIST, artist).putExtra(SearchManager.QUERY, "$title $artist")
+      else Intent(Intent.ACTION_VIEW, page).setPackage("com.apple.android.music"),
+      Intent(Intent.ACTION_VIEW, page),
+    )
+    for (intent in intents) try {
+      return (view?.activity ?: app).startActivity(intent.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK))
+    } catch (e: ActivityNotFoundException) {
+      note("no app for ${intent.action} ${intent.`package`}")
+    }
+  }
+
   // ---- Apple Music --------------------------------------------------------
 
   private fun applePage() = apple ?: page(APPLE, "apple.js").also {
     apple = it
     CookieManager.getInstance().setAcceptThirdPartyCookies(it, true) // its login is a frame from another address
     it.settings.userAgentString = it.settings.userAgentString.replace("; wv", "").replace(Regex("Version/\\S+ "), "")
+    if (WebViewFeature.isFeatureSupported(WebViewFeature.USER_AGENT_METADATA)) { // the same name in both places, or the page sees two browsers
+      val now = WebSettingsCompat.getUserAgentMetadata(it.settings)
+      val brands = now.brandVersionList.map { b ->
+        if (b.brand != "Android WebView") b
+        else UserAgentMetadata.BrandVersion.Builder().setBrand("Google Chrome").setMajorVersion(b.majorVersion).setFullVersion(b.fullVersion).build()
+      }
+      if (brands.isNotEmpty()) WebSettingsCompat.setUserAgentMetadata(it.settings, UserAgentMetadata.Builder(now).setBrandVersionList(brands).build())
+    }
     it.webChromeClient = object : WebChromeClient() {
+      override fun onConsoleMessage(message: ConsoleMessage): Boolean {
+        if (message.messageLevel() >= ConsoleMessage.MessageLevel.WARNING) note("${message.messageLevel()} ${message.message()}")
+        return true
+      }
+
       override fun onPermissionRequest(request: PermissionRequest) { // the key that whole songs need
         val drm = PermissionRequest.RESOURCE_PROTECTED_MEDIA_ID
-        if (request.origin.host == "music.apple.com" && drm in request.resources) request.grant(arrayOf(drm)) else request.deny()
+        if (request.origin.host == "music.apple.com" && drm in request.resources) request.grant(arrayOf(drm)) else {
+          note("denied ${request.origin.host} ${request.resources.joinToString()}")
+          request.deny()
+        }
       }
     }
     it.loadUrl("$APPLE/jp/new")
@@ -262,7 +335,11 @@ object Ame {
       return true
     }
 
+    override fun onReceivedHttpError(page: WebView, request: WebResourceRequest, response: WebResourceResponse) =
+      note("HTTP ${response.statusCode} ${request.method} ${request.url.host}${request.url.path}")
+
     override fun onReceivedError(page: WebView, request: WebResourceRequest, error: WebResourceError) {
+      note("${error.errorCode} ${error.description} ${request.url.host}${request.url.path}")
       if (!request.isForMainFrame || page !== site) return
       ready = false
       failed = true
@@ -273,6 +350,7 @@ object Ame {
     }
 
     override fun onRenderProcessGone(page: WebView, detail: RenderProcessGoneDetail): Boolean {
+      note("the page of ${if (page === apple) "Apple Music" else "AME Music"} ${if (detail.didCrash()) "crashed" else "was stopped for memory"}")
       leave(page)
       page.destroy()
       if (page === apple) {

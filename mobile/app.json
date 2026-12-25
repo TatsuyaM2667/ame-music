@@ -2,12 +2,13 @@
   "expo": {
     "name": "AME Music",
     "slug": "ame-music",
-    "version": "1.0.0",
+    "version": "1.1.0",
     "platforms": ["android"],
     "icon": "./assets/icon.png",
     "userInterfaceStyle": "dark",
     "backgroundColor": "#212327",
     "android": {
+      "versionCode": 2,
       "package": "io.github.tatsuyam2667.amemusic",
       "adaptiveIcon": {
         "foregroundImage": "./assets/foreground.png",

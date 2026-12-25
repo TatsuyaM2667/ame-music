@@ -1,4 +1,4 @@
-//! Apple Music's web player in the user's browser. The add-on in extension/ connects here and speaks for that tab.
+//! Apple Music's and Spotify's web players in the user's browser. The add-on in extension/ connects here and speaks for those tabs.
 //! Its reports go to the page as "ame-web" events; "" means that the browser is gone.
 
 const std = @import("std");
@@ -31,7 +31,7 @@ pub fn start(script: *const fn ([:0]const u8) void) void {
     send = script;
     const none: ?Str = null;
     const server = soup_server_new(none);
-    soup_server_add_websocket_handler(server, "/apple", null, null, &onConnect, null, null);
+    for ([_]Str{ "/web", "/apple" }) |path| soup_server_add_websocket_handler(server, path, null, null, &onConnect, null, null); // "/apple": the add-on before 3.0
     _ = soup_server_listen_local(server, port, 2, null); // 2: IPv4 only. Without the port the app works as before.
 }
 
@@ -80,13 +80,20 @@ pub fn tell() void {
 
 var launched: i64 = -60_000_000; // microseconds
 
-/// "<method> <number> <text>" for extension/apple.js. A song opens the browser first; the page asks again until it plays.
+/// The page a command needs when no browser is there yet, or null: a text that starts with "/" is for Spotify.
+fn siteFor(text: []const u8) ?Str {
+    if (!std.mem.startsWith(u8, text, "Open ") and !std.mem.startsWith(u8, text, "Find ")) return null;
+    return if (std.mem.indexOf(u8, text, " /") != null) "https://open.spotify.com/" else "https://music.apple.com/";
+}
+
+/// "<method> <number> <text>" for the scripts in extension/. A song opens the browser first; the page asks again until it plays.
 pub fn command(text: []const u8) void {
     const b = browser orelse {
+        const site = siteFor(text) orelse return;
         const now = g_get_monotonic_time();
-        if (!std.mem.startsWith(u8, text, "Open ") or now - launched < 60_000_000) return;
+        if (now - launched < 60_000_000) return;
         launched = now;
-        _ = g_app_info_launch_default_for_uri("https://music.apple.com/", null, null);
+        _ = g_app_info_launch_default_for_uri(site, null, null);
         return;
     };
     if (soup_websocket_connection_get_state(b) != 1) return; // 1: open
@@ -98,4 +105,10 @@ pub fn command(text: []const u8) void {
 test "only the add-on may connect" {
     try std.testing.expect(isAddOn("moz-extension://0f0e0d0c-1111-2222-3333-444455556666"));
     for ([_]?Str{ null, "null", "https://music.apple.com", "https://moz-extension.example" }) |bad| try std.testing.expect(!isAddOn(bad));
+}
+
+test "a song opens the page of the service that plays it" {
+    try std.testing.expectEqualStrings("https://music.apple.com/", std.mem.span(siteFor("Open 0 1528119630").?));
+    try std.testing.expectEqualStrings("https://open.spotify.com/", std.mem.span(siteFor("Find 0 /%5B%22a%22%5D").?));
+    try std.testing.expect(siteFor("Pause 0 /track/x") == null);
 }

@@ -82,7 +82,7 @@ $("volume").oninput = (e) => setVolume(Number(e.target.value));
 player.addEventListener("track", () => {
   const t = player.shown ?? { title: "曲を選んでください", artist: "" };
   $("title").textContent = t.title;
-  $("artist").replaceChildren(t.artist, ...(t.app || t.apple ? [h("span.from", null, t.app ?? "Apple Music")] : []));
+  $("artist").replaceChildren(t.artist, ...(player.via ? [h("span.from", null, player.via)] : []));
   const art = cover(t.art, player.shown ? t.title : " ");
   art.id = "art";
   $("art").replaceWith(art);
@@ -132,7 +132,7 @@ $("seek").oninput = (e) => {
 $("seek").onchange = (e) => player.remote?.seek(Number(e.target.value)); // once per drag: each one is a message to the other app
 
 addEventListener("keydown", (e) => {
-  if (!ready || e.ctrlKey || e.metaKey || e.altKey || e.target.closest("input, select, dialog, [popover]")) return;
+  if (!ready || e.ctrlKey || e.metaKey || e.altKey || e.target.closest("input, select, textarea, dialog, [popover]")) return;
   if (e.target.id === "video" && e.key !== "Escape") return; // it has its own keys
   const run = {
     " ": () => !e.target.closest("button, a") && player.toggle(),

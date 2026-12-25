@@ -7,6 +7,16 @@ export const FIELDS = {
   removed: (v) => v === true, // out of the library, but the file stays; deleting in songs.js takes the file too
 };
 
+/** Statements that lay the patches over what is stored for each song. One for the whole list: D1 limits how many a request may run. */
+export const editStatements = (env, edits) => [
+  env.DB.prepare(
+    `INSERT OR REPLACE INTO track_edits (key, data)
+     SELECT j.value ->> '$.key', json_patch(COALESCE(e.data, '{}'), j.value -> '$.patch')
+     FROM json_each(?) j LEFT JOIN track_edits e ON e.key = j.value ->> '$.key'`,
+  ).bind(JSON.stringify(edits)),
+  env.DB.prepare("DELETE FROM track_edits WHERE data = '{}'"),
+];
+
 // { edits: [{ key, patch }], renamed?: { kind: "album" | "artist", from, to } }. null in a patch goes back to the value in library.json.
 export async function onRequestPatch({ request, env }) {
   const { edits, renamed } = await body(request);
@@ -14,15 +24,7 @@ export async function onRequestPatch({ request, env }) {
     && Object.entries(e.patch).every(([k, v]) => Object.hasOwn(FIELDS, k) && (v === null || FIELDS[k](v))));
   if (!valid) return fail(400, "曲名、アーティスト、アルバムは空にできません。300文字以内で入力してください");
   if (renamed && !(["album", "artist"].includes(renamed.kind) && isKey(renamed.from) && isKey(renamed.to))) return fail(400, "新しい名前が正しくありません");
-  // One statement for the whole list: D1 limits how many a request may run.
-  const statements = [
-    env.DB.prepare(
-      `INSERT OR REPLACE INTO track_edits (key, data)
-       SELECT j.value ->> '$.key', json_patch(COALESCE(e.data, '{}'), j.value -> '$.patch')
-       FROM json_each(?) j LEFT JOIN track_edits e ON e.key = j.value ->> '$.key'`,
-    ).bind(JSON.stringify(edits)),
-    env.DB.prepare("DELETE FROM track_edits WHERE data = '{}'"),
-  ];
+  const statements = editStatements(env, edits);
   if (renamed) { // likes and artist profiles are stored by name
     const { kind, from, to } = renamed;
     statements.push(

@@ -1,10 +1,11 @@
-// Admin page: names, album order, pictures and artist profiles. Edits are laid over library.json, never written into it.
+// Admin page: names, album order, pictures, artist profiles and lyrics. Edits are laid over library.json, never written into it.
 import { renameArtist, splitArtists } from "./catalog.js";
 import { $, artUrl, cover, h, toast } from "./dom.js";
 import { objectUrl } from "./player.js";
 import { api, attempt, store } from "./store.js";
 import { ask, button, cat, empty, link, reload, removeTracks, tabs } from "./views.js";
 import { readTags } from "./tags.js";
+import { generate, lyricsPage, saveLyrics } from "./timing.js";
 import { search as match } from "./wasm.js";
 import { lookUp } from "./wiki.js";
 
@@ -194,6 +195,7 @@ function editTrack(key) {
     field("アルバム（空にするとアルバムなし）", "album", t.album === "Unknown" ? "" : t.album, { maxLength: 300 }),
     field("発売年", "year", t.year, { type: "number", min: 1000, max: 9999 })),
     h("p.hint", null, `ファイル: ${key}`),
+    h("div.actions", null, h("a.btn", { href: link("admin", "lyrics", key) }, t.lrc ? "歌詞を編集" : "歌詞を付ける")),
     edited(t) && undoButton("この曲の変更をすべて元に戻しますか？", () => saveTracks(undoAll([t]))),
     button("この曲を削除", null, () => remove([t], `「${t.title}」`, "tracks")),
   ];
@@ -455,6 +457,7 @@ const LISTS = {
     text: (t) => `${t.title} ${t.artist} ${t.album}`, id: (t) => t.key, art: (t) => t.art, name: (t) => t.title,
     sub: (t) => `${t.artist}${t.album === "Unknown" ? "" : `、${t.album}`}`,
     filters: { all: ["すべて", (t) => !t.removed], untidy: ["情報が足りない曲", (t) => !t.removed && untidy(t)], edited: ["変更した曲", (t) => !t.removed && edited(t)],
+      nolyrics: ["歌詞がない曲", (t) => !t.removed && !t.lrc], heard: ["自動で歌詞を付けた曲（確認待ち）", (t) => !t.removed && ["ai", "lrclib"].includes(t.lrcFrom)],
       uploaded: ["追加した曲", (t) => !t.removed && t.uploaded], removed: ["ファイルが残っている削除済みの曲", (t) => t.removed] } },
   albums: { label: "アルバム", editor: "album", items: () => [...cat.albums.values()],
     text: (a) => `${a.name} ${a.artist}`, id: (a) => a.name, art: (a) => a.art, name: (a) => a.name, sub: (a) => `${a.artist}、${a.tracks.length}曲`,
@@ -463,11 +466,38 @@ const LISTS = {
     text: (a) => a.name, id: (a) => a.name, art: (a) => a.image, name: (a) => a.name, sub: (a) => `${a.tracks.length}曲`,
     filters: { all: ["すべて", () => true], nophoto: ["写真なし", (a) => !a.image] } },
 };
+const byLyrics = (filter) => ["nolyrics", "heard"].includes(filter);
+
+// ---- Lyrics for many songs at once ---------------------------------------
+
+let making = false;
+const progress = h("p.hint", { role: "status" });
+
+/** One after the other, also while other pages are open. Songs that fail stay in the list. */
+async function makeAll(tracks) {
+  making = true;
+  let done = 0, reason = "";
+  for (const [i, t] of tracks.entries()) {
+    if (!making) break;
+    progress.textContent = `${i + 1}/${tracks.length} 「${t.title}」の歌詞を作っています…`;
+    try {
+      await saveLyrics(t, await generate(t));
+      done++;
+    } catch (err) {
+      reason = err.message;
+      if (/無料枠|ログイン/.test(reason)) break; // the rest would fail too
+    }
+  }
+  making = false;
+  progress.textContent = `${done}曲に歌詞を付けました。${reason ? `付けられなかった曲があります。${reason}` : "「確認待ち」の一覧から確かめられます。"}`;
+  await attempt(reload);
+}
+
 const kept = {}; // search text and filter of each list, for coming back from an editor
 
 export function admin(tab = "tracks", id) {
   if (!store.admin) return [empty("管理者だけが使えるページです。")];
-  if (id !== undefined) return { track: editTrack, album: editAlbum, artist: editArtist }[tab]?.(id) ?? null;
+  if (id !== undefined) return { track: editTrack, lyrics: lyricsPage, album: editAlbum, artist: editArtist }[tab]?.(id) ?? null;
   const heading = [h("h1", null, "管理"), tabs([...Object.entries(LISTS).map(([k, l]) => [l.label, `#/admin/${k}`]), ["曲を追加", "#/admin/add"]], `#/admin/${tab}`), usage];
   measure();
   if (tab === "add") return [...heading, drop, adding];
@@ -477,8 +507,12 @@ export function admin(tab = "tracks", id) {
   const results = h("div");
   const fill = () => {
     const found = match(list.items().filter(list.filters[state.filter][1]), list.text, state.query);
-    results.replaceChildren(h("p.hint", null, `${found.length}件`), h("ul.picks", null, found.map((x) =>
-      h("li", null, h("a", { href: link("admin", list.editor, list.id(x)) }, cover(list.art(x), list.name(x), tab === "artists" ? 400 : 112),
+    const songs = tab === "tracks" && byLyrics(state.filter);
+    results.replaceChildren(h("p.hint", null, `${found.length}件`), ...(tab === "tracks" && state.filter === "nolyrics" ? [
+      h("p.hint", null, "曲を押すと、再生しながら手で時刻を付けられます。自動では、LRCLIBにある歌詞を探し、なければ曲を聞き取って作ります（無料枠で1日におよそ200分ぶん）。"),
+      h("div.actions", null, making ? button("止める", null, (e) => { making = false; e.currentTarget.disabled = true; })
+        : found.length > 0 && button(`${found.length}曲に自動で付ける`, null, () => { makeAll(found); fill(); }, { className: "btn main" })), progress] : []), h("ul.picks", null, found.map((x) =>
+      h("li", null, h("a", { href: link("admin", songs ? "lyrics" : list.editor, list.id(x)) }, cover(list.art(x), list.name(x), tab === "artists" ? 400 : 112),
         h("span.txt", null, h("span.name", null, list.name(x)), h("span.sub", null, list.sub(x))))))));
   };
   fill();

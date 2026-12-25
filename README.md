@@ -13,10 +13,13 @@ https://ame-music.pages.dev/ （ログインが必要。アカウントの作成
 - アーティスト紹介。文章は Wikipedia、活動開始や出身などは Wikidata から表示するときに取得する
 - 音に合わせて動くビジュアライザー（バー、波形、雨）
 - 管理画面。曲名、アーティスト名、アルバム名、曲順、発売年、ジャケット、アーティスト写真と紹介を変えられる
+- 歌詞がない曲の一覧と歌詞エディタ。再生しながら手で時刻を付けるか、自動で作る
+- ライブラリにない曲、アルバム、アーティストの情報を Apple のカタログで補い、同じ画面に並べる
+- Subsonic 互換の配信 API。Symfonium や Feishin などの音楽アプリから R2 の曲を再生できる
 - 再生履歴とランキング。履歴を他のメンバーに見せるかは各自で選べる
 - 名前とパスワード、または GitHub でログイン
 - 好きなアーティストや曲に近い曲が続くステーションと、月ごとのプレイリスト（よく聴いた曲、追加した曲）
-- デスクトップアプリと Android アプリでは、Apple Music の曲も自分の曲と同じ一覧で検索、再生、保存できる（Apple Music の加入が必要）
+- デスクトップアプリと Android アプリでは、ライブラリにない曲も自分の曲と同じ一覧で検索、再生、保存できる（再生は Apple Music か Spotify）
 - ほかのサービスの曲も検索し、Apple Music、Spotify、YouTube Music、YouTube、SoundCloud で開ける
 - スマホの画面に合わせた表示。ブラウザのメニューからホーム画面に追加できる
 - Android アプリ。画面を消しても再生が続き、ホーム画面のウィジェットから操作できる
@@ -42,8 +45,8 @@ https://ame-music.pages.dev/ （ログインが必要。アカウントの作成
 | --- | --- |
 | `src/zig/search.zig` | 検索、シャッフル、ジャケットの色の抽出、ビジュアライザーの帯域分け |
 | `src/odin/player.odin` | 次の曲の決定、時間の表示 |
-| `native/` | Linux 用のデスクトップアプリ（Zig、GTK 4、WebKitGTK）。`mpris.zig` がほかのアプリの曲を、`web.zig` がブラウザの Apple Music を扱う |
-| `extension/` | ブラウザの Apple Music をデスクトップアプリから操作する拡張機能 |
+| `native/` | Linux 用のデスクトップアプリ（Zig、GTK 4、WebKitGTK）。`mpris.zig` がほかのアプリの曲を、`web.zig` がブラウザの Apple Music と Spotify を扱う |
+| `extension/` | ブラウザの Apple Music と Spotify をデスクトップアプリから操作する拡張機能 |
 | `mobile/` | Android アプリ（Expo）。`modules/ame/` の Kotlin が画面、バックグラウンド再生、ウィジェットを受け持つ |
 | `public/` | 画面。ビルド不要の JavaScript と CSS |
 | `public/art/` | ジャケット、アーティスト写真、MV の静止画。スクリプトで生成し、リポジトリには入れていない |
@@ -87,15 +90,15 @@ make uninstall-app
 
 Spotify やブラウザ（Apple Music、YouTube Music など）で再生を始めると、AME Music の再生バーに曲名とジャケットが出て、帯の色も変わります。一時停止、曲送り、再生位置の変更ができ、歌詞があれば再生に合わせて流れます。同時に鳴るのは 1 つだけで、片方を再生するともう片方は止まります。
 
-検索結果では、自分の曲の続きに Apple Music の曲が並びます。押すと、ブラウザで開いている Apple Music（Web 版）が裏で再生します。タブがなければ自動で開きます。お気に入り、プレイリスト、再生待ち、履歴、ランキングでは自分の曲と同じように扱えます。最後まで聴くには Apple Music の加入が必要で、サインインしていないときは試聴になります。ブラウザ版の AME Music では、Apple Music の曲は Apple Music のページで開きます。
+検索結果では、自分の曲の続きに Apple Music の曲が並びます。押すと、ブラウザで開いている Apple Music（Web 版）が裏で再生します。タブがなければ自動で開きます。お気に入り、プレイリスト、再生待ち、履歴、ランキングでは自分の曲と同じように扱えます。Apple Music にサインインしていないときや曲が見つからないときは、Spotify（Web 版）で探して再生します。どちらも使えなければ試聴になります。先に使うサービスはアカウントの画面で選べます。最後まで聴くには Apple Music の加入か Spotify のアカウントが必要です（Spotify の無料プランでは広告が入ります）。ブラウザ版の AME Music では、Apple Music の曲は Apple Music のページで開きます。
 
 使うには、ブラウザ（Zen など、署名のない拡張機能を入れられる Firefox 系）に拡張機能を一度入れます。
 
 1. `about:config` で `xpinstall.signatures.required` を `false` にする。ブラウザ全体で、署名のない拡張機能を入れられるようになる設定です。`true` に戻すと、この拡張機能も使えなくなります
 2. AME Music のアカウントの画面で「ブラウザに拡張機能を入れる」を押す
-3. ブラウザで Apple Music にサインインし、タブを一度クリックする（音を出す許可になります）
+3. ブラウザで Apple Music か Spotify にサインインし、タブを一度クリックする（音を出す許可になります）
 
-拡張機能（`extension/`）が触れるのは music.apple.com のページだけで、ログイン情報は読みません。デスクトップアプリとは、このパソコンの中（`127.0.0.1:47655`）だけでやりとりします。Apple Music のページの作りが変わると、直すまで動かなくなることがあります。
+拡張機能（`extension/`）が触れるのは music.apple.com と open.spotify.com のページだけで、ログイン情報は読みません。デスクトップアプリとは、このパソコンの中（`127.0.0.1:47655`）だけでやりとりします。Spotify に対応したのは 3.0 からです。前のものを入れた場合は、もう一度「ブラウザに拡張機能を入れる」を押してください。それぞれのページの作りが変わると、直すまで動かなくなることがあります。
 
 音は元のアプリから出ます。MPRIS に対応したプレーヤーなら、サービスを問わず使えます。ブラウザは曲のページの URL を伝えないことがあり、そのときはサービス名の代わりにブラウザ名が出ます。
 
@@ -108,6 +111,8 @@ Spotify やブラウザ（Apple Music、YouTube Music など）で再生を始�
 ## Android アプリ
 
 サイトをアプリの中に表示し、バックグラウンド再生、通知とロック画面の操作、ウィジェットを加えたものです。Apple Music の曲は、アプリの中の Apple Music のページが裏で再生します。アカウントの画面から一度サインインしてください。
+
+サインインや再生がうまくいかないときは、アカウントの画面で Spotify か Apple Music のアプリに切り替えられます。その場合、曲はそのアプリで開きます。「不具合の記録をコピー」を押すと、直前のエラーと機種名、バージョンがクリップボードに入ります（アドレスの `?` より後ろは消します）。
 
 | ウィジェット | 内容 |
 | --- | --- |
@@ -135,7 +140,7 @@ adb install -r build/ame-music.apk
    ```sh
    npx wrangler d1 create ame-music
    ```
-3. `wrangler.toml` の `bucket_name` と `database_id` を自分のものに変える。
+3. `wrangler.toml` の `bucket_name` と `database_id` を自分のものに変える。`[ai]` は歌詞の自動作成に使う Workers AI で、設定は要らない。
 4. テーブルを作り、Pages のプロジェクトと招待コードを登録する。
    ```sh
    npx wrangler d1 migrations apply ame-music --remote
@@ -206,6 +211,29 @@ npx wrangler r2 object put music-server/library.json --file library.json --conte
 | `date` | 追加した日時（UNIX 時間のミリ秒）。新しい順の並びに使う |
 | `cover.data` | ジャケット画像（Base64） |
 | `lrc` `video` `artistImage` | 歌詞、MV、アーティスト写真のファイル。なければ `null` |
+
+## 歌詞を付ける
+
+管理画面の「曲」で「歌詞がない曲」を選ぶと一覧が出ます。曲を押すと歌詞エディタが開きます。
+
+- 手で付ける: 歌詞を貼り付け、再生しながら歌い出しでスペースキーか「時刻を付ける」を押す。Backspace でひとつ戻し、↑↓ で直前の行を 0.1 秒ずらす。間奏は M
+- 自動で作る: LRCLIB に時刻つきの歌詞があれば使い、なければ [Workers AI の Whisper](https://developers.cloudflare.com/workers-ai/models/whisper-large-v3-turbo/) が曲を聞き取る。歌詞を先に貼っておくと、その文に時刻だけを付ける
+- まとめて付ける: 一覧の「◯曲に自動で付ける」。付けた曲は「自動で歌詞を付けた曲」から確かめられる
+
+聞き取りには間違いやずれが出るので、保存した後に見直してください。Workers AI の無料枠は 1 日 10,000 ニューロンで、およそ 200 分ぶんです。歌詞は R2 の `ame-music/lyrics/` に入り、元の `.lrc` は書き換えません。
+
+## 配信 API
+
+[Subsonic](https://www.subsonic.org/pages/api.jsp) / [OpenSubsonic](https://opensubsonic.netlify.app/) 互換の API が `/rest/` にあります。アカウントの画面で「接続用のキーを作る」を押し、出てきたサーバー、ユーザー名、パスワード（キー）を音楽アプリに入れます。
+
+```sh
+curl "https://example.com/rest/search3?apiKey=キー&query=夜&f=json"          # 曲を探す
+curl "https://example.com/rest/stream?apiKey=キー&id=曲のid" -o song.mp3    # 曲を受け取る
+```
+
+一覧、検索、再生、ジャケット、歌詞、お気に入り、プレイリスト、再生履歴に対応しています。変換はせず、元のファイルをそのまま送ります。Apple Music や Spotify の曲は含みません。
+
+キーを知っている人は、その人として曲を聴き、プレイリストを変えられます。Subsonic のログイン方式ではサーバーが元の文字列を知っている必要があるので、キーは暗号化せずに D1 に置きます。そのためアカウントのパスワードとは別のものにしています。漏れたときは、作り直すか消してください。
 
 ## ライセンス
 

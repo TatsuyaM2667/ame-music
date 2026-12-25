@@ -4,7 +4,7 @@ import { api } from "./store.js";
 import { REPEAT, nextIndex, prevIndex, shuffled } from "./wasm.js";
 
 export const audio = $("audio");
-export const bridge = globalThis.webkit?.messageHandlers?.ame; // to the desktop or phone app, which can reach Apple Music
+export const bridge = globalThis.webkit?.messageHandlers?.ame; // to the desktop or phone app, which can reach Apple Music and Spotify
 export const phone = Boolean(globalThis.amePhone); // set by mobile/ before the page loads
 const playable = (list) => (bridge ? list : list.filter((t) => !t.apple));
 export const objectUrl = (key) => `/api/audio?key=${encodeURIComponent(key)}`; // serves any R2 object, lyrics too
@@ -49,6 +49,11 @@ class Player extends EventTarget {
     return !this.remote || Boolean(this.current?.as && this.remote.track === this.current.as);
   }
 
+  /** The name of whatever plays the shown song, or undefined for our own files. */
+  get via() {
+    return this.remote?.app ?? (this.shown?.apple ? "Apple Music" : undefined);
+  }
+
   seek(time) {
     if (this.remote) this.remote.seek(Math.max(0, time));
     else this.media.currentTime = time;
@@ -68,7 +73,7 @@ class Player extends EventTarget {
 
   /** Plays `list` from `track`, or from the start (a random start when shuffling). */
   play(list, track) {
-    if (track?.apple && !bridge) return void open(SERVICES["Apple Music"](track), "_blank", "noreferrer");
+    if (track?.apple && !bridge) return void open(SERVICES[saved("service", "Apple Music")](track), "_blank", "noreferrer");
     list = playable(list);
     if (!list.length) return;
     this.source = [...list];
@@ -107,7 +112,7 @@ class Player extends EventTarget {
       audio.removeAttribute("src"); // or the play key would bring back the song before
       audio.load();
       this.remote = null;
-      this.emit("order"); // remote.js has Apple Music play it
+      this.emit("order"); // remote.js has Apple Music or Spotify play it
     } else {
       if (remote?.playing) remote.send("Pause");
       this.remote = null;
