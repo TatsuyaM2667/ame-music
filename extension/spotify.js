@@ -95,10 +95,43 @@ async function find(ask) {
   if (mine === turn) found = { ask, id: hit?.getAttribute("href").match(/\/track\/([0-9A-Za-z]{22})/)?.[1] ?? null };
 }
 
+// ---- The member's favourites, when the app asks for them -------------------
+
+/** All songs of the track table on a page. It holds only the rows near the screen, so this scrolls through it. */
+async function table(path) {
+  const there = location.pathname === path, old = there ? null : part("tracklist-row"); // of the page before
+  if (!there) go(path);
+  const first = await until(() => { const row = part("tracklist-row"); return row !== old && row; }, 15000);
+  const grid = first?.closest("[role=grid]");
+  if (!grid) return { songs: [], total: 0 };
+  const songs = new Map(), total = Number(grid.ariaRowCount ?? grid.getAttribute("aria-rowcount")) - 1; // without the heading
+  for (let end = Date.now() + 6000; songs.size < total && songs.size < 2000 && Date.now() < end; await wait(120)) {
+    const rows = [...grid.querySelectorAll('[data-testid="tracklist-row"]')], before = songs.size;
+    for (const row of rows) {
+      const link = row.querySelector('a[href*="/track/"]');
+      if (link) songs.set(row.closest("[aria-rowindex]")?.getAttribute("aria-rowindex") ?? link.href, { title: link.textContent, artist: [...row.querySelectorAll('a[href*="/artist/"]')].map((a) => a.textContent).join(", ") });
+    }
+    if (songs.size > before) end = Date.now() + 6000;
+    rows.at(-1)?.scrollIntoView({ block: "start" });
+  }
+  return { songs: [...songs].sort((a, b) => a[0] - b[0]).map(([, s]) => s), total };
+}
+
+let liked; // the songs, while the app fetches them in parts
+async function answer(ask) {
+  const [kind, from] = ask.slice(1).split(":");
+  if (kind !== "liked") return;
+  if (from === "0") liked ??= part("signup-bar") ? Promise.reject(new Error("Spotifyにログインしてください")) : table("/collection/tracks");
+  const start = Number(from);
+  const found = await Promise.resolve(liked).then(({ songs, total } = { songs: [], total: 0 }) => ({ songs: songs.slice(start, start + 200), more: songs.length > start + 200, total }), (e) => ({ error: e.message }));
+  if (!found.more) liked = undefined;
+  browser.runtime.sendMessage({ service: "spotify", answer: { ask, ...found } });
+}
+
 browser.runtime.onMessage.addListener((message) => {
   const [command, value, text] = message.split(" ");
   const run = {
-    Open: () => open(text.replace("/track/", "")), Find: () => find(text),
+    Open: () => open(text.replace("/track/", "")), Find: () => find(text), Ask: () => answer(text),
     Play: () => play(true), Pause: () => play(false), PlayPause: () => press("control-button-playpause"),
     Next: () => press("control-button-skip-forward"), Previous: () => press("control-button-skip-back"),
     SetPosition: () => seek(value / 1e6),

@@ -49,11 +49,6 @@ class Player extends EventTarget {
     return !this.remote || Boolean(this.current?.as && this.remote.track === this.current.as);
   }
 
-  /** The name of whatever plays the shown song, or undefined for our own files. */
-  get via() {
-    return this.remote?.app ?? (this.shown?.apple ? "Apple Music" : undefined);
-  }
-
   seek(time) {
     if (this.remote) this.remote.seek(Math.max(0, time));
     else this.media.currentTime = time;

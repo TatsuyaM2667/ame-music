@@ -251,7 +251,7 @@ player.addEventListener("track", () => {
   showBackdrop(t);
   $("big-title").textContent = t.title;
   $("big-mv").hidden = !t.mv;
-  $("big-artist").textContent = [t.artist, t.album !== "Unknown" && t.album, player.via && `${player.via}で再生`].filter(Boolean).join("\n");
+  $("big-artist").textContent = [t.artist, t.album !== "Unknown" && t.album].filter(Boolean).join("\n");
   motion($("big-title").parentElement, { opacity: [0, 1], transform: ["translateY(12px)", "none"] }, { duration: 500 });
   loadLyrics(t);
 });

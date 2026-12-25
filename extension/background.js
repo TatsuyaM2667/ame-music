@@ -35,6 +35,10 @@ function connect() {
 connect();
 
 browser.runtime.onMessage.addListener(({ service = "apple", ...report }, { tab }) => {
+  if (report.answer) { // to a question, so not the state of the player; that one goes last, because the app repeats the last message
+    if (socket?.readyState === WebSocket.OPEN) socket.send(JSON.stringify({ service, answer: report.answer }));
+    return last[service] && tell(service, last[service]);
+  }
   if (tab.id !== tabs[service] && tabs[service] !== undefined && !report.playing) return; // a second tab of the same service
   tabs[service] = tab.id;
   tell(service, report);

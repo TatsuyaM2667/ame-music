@@ -7,7 +7,7 @@ globalThis.document = { getElementById: () => new EventTarget() };
 globalThis.addEventListener = () => {};
 globalThis.setInterval = () => {}; // its clock would keep the test running
 globalThis.fetch = async () => new Response(Uint8Array.of(0, 97, 115, 109, 1, 0, 0, 0), { headers: { "content-type": "application/wasm" } }); // an empty module
-const { accepts, advice, choose, merge, withWeb } = await import("../public/remote.js");
+const { accepts, advice, choose, merge, musical, withWeb } = await import("../public/remote.js");
 
 const reply = (data, status = 200) => async (url) => (reply.url = url, new Response(JSON.stringify(data), { status }));
 
@@ -67,6 +67,7 @@ test("findLyrics: timed before plain, another spelling only for the same song an
 
 test("advice: a refused licence is the browser's fault, a missing song is not", () => {
   assert.match(advice("MEDIA_LICENSE"), /ブラウザを最新版/);
+  assert.match(advice("MEDIA_SESSION", "NotSupportedError: Operation is not supported"), /イコライザー/);
   assert.match(advice("NOT_FOUND"), /この曲は/);
   assert.match(advice("SOMETHING"), /SOMETHING/);
 });
@@ -90,6 +91,16 @@ test("other apps: a report about the same song keeps its object, and the last on
   assert.equal(choose(undefined, [a], null, true), null);  // AME has its own song
   assert.equal(choose(undefined, [b, a], null, false), a); // a playing one before a paused one
   assert.equal(choose(undefined, [], a, false), null);     // the app was closed
+});
+
+test("musical: browsers and video players only with a music service or an audio file", () => {
+  const zen = { id: "org.mpris.MediaPlayer2.firefox.instance_1_45", app: "Mozilla zen" }, vlc = { id: "org.mpris.MediaPlayer2.vlc", app: "VLC media player" };
+  for (const url of ["https://music.apple.com/jp/album/1", "https://open.spotify.com/track/x", "https://music.youtube.com/watch?v=1"]) assert.equal(musical({ ...zen, url }), true, url);
+  for (const url of ["https://www.youtube.com/watch?v=1", "https://x.com/home", "", undefined]) assert.equal(musical({ ...zen, url }), false, url);
+  assert.equal(musical({ id: "org.mpris.MediaPlayer2.chromium.instance2", app: "Chrome", url: "" }), false);
+  assert.equal(musical({ ...vlc, url: "file:///m/a.flac" }), true);
+  assert.equal(musical({ ...vlc, url: "file:///m/a.mp4" }), false);
+  assert.equal(musical({ id: "org.mpris.MediaPlayer2.spotify", app: "Spotify", url: "" }), true);
 });
 
 test("the web player's song is shown once, as the add-on reports it", () => {

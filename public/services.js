@@ -115,5 +115,5 @@ export const isTimed = (lrc) => parseLrc(lrc).synced;
 export function serviceOf(url) {
   const host = URL.canParse(url) ? new URL(url).hostname : "";
   return { "open.spotify.com": "Spotify", "music.apple.com": "Apple Music", "music.youtube.com": "YouTube Music",
-    "www.youtube.com": "YouTube", "soundcloud.com": "SoundCloud" }[host] ?? null;
+    "www.youtube.com": "YouTube", "soundcloud.com": "SoundCloud", "music.amazon.co.jp": "Amazon Music", "music.amazon.com": "Amazon Music", "music.line.me": "LINE MUSIC" }[host] ?? null;
 }

@@ -22,6 +22,7 @@ import * as likes from "../functions/api/likes.js";
 import * as me from "../functions/api/me.js";
 import * as playlists from "../functions/api/playlists/[[id]].js";
 import * as months from "../functions/api/months.js";
+import * as outside from "../functions/api/outside.js";
 import * as plays from "../functions/api/plays.js";
 import * as ranking from "../functions/api/ranking.js";
 import * as songs from "../functions/api/songs.js";
@@ -51,7 +52,7 @@ async function call(method, path, { body, cookie, origin = "https://x" } = {}) {
   const url = new URL(path, "https://x");
   const [, , head, tail] = url.pathname.split("/");
   const [mod, params] = {
-    auth: tail === "github" ? [github, {}] : [auth, { action: tail }], me: [me, {}], likes: [likes, {}], plays: [plays, {}], ranking: [ranking, {}],
+    auth: tail === "github" ? [github, {}] : [auth, { action: tail }], me: [me, {}], likes: [likes, {}], outside: [outside, {}], plays: [plays, {}], ranking: [ranking, {}],
     edits: [edits, {}], months: [months, {}], key: [apiKey, {}], songs: [songs, {}], admin: [{ artist: adminArtist, images: adminImages, lyrics: adminLyrics, songs: adminSongs, storage: adminStorage, tracks: adminTracks }[tail], {}],
     playlists: [playlists, { id: tail && [tail] }],
   }[head] ?? [media, {}];
@@ -431,4 +432,28 @@ test("Subsonic API: only with a member's key, only songs, in JSON and XML", asyn
   assert.equal((await ask("getOpenSubsonicExtensions", "f=json")).status, "ok"); // must work without a login
   await call("DELETE", "/api/key", { cookie });
   assert.equal(await code(`apiKey=${key}`), 44);
+});
+
+test("what is brought over: favourites in their order, a private profile, songs kept once", async () => {
+  const cookie = await join("ame"), other = await join("ume", "b"), at = Date.now();
+  const song = (apple) => ({ apple, title: "Lemon", artist: "米津玄師", album: "Lemon", duration: 255, art: null });
+  const put = (body) => call("PUT", "/api/outside", { cookie, body: { source: "apple", at, ...body } });
+  await call("POST", "/api/likes", { cookie, body: { kind: "track", id: "own.mp3", on: true } });
+  const profile = { recent: [["apple:2", null], ["own.mp3", at - 5]], artists: [["米津玄師", 3]], seen: ["apple:1", "apple:2"] };
+  assert.equal((await put({ songs: [song("1"), song("2")], likes: ["apple:1", "apple:2", "own.mp3"] })).status, 200);
+  assert.equal((await put({ songs: [song("2")], likes: ["apple:2"], skip: 200, profile })).status, 200);
+  const mine = (await call("GET", "/api/me", { cookie })).data;
+  assert.deepEqual(mine.likes.filter((l) => l.id.startsWith("apple")).map((l) => l.id), ["apple:1", "apple:2"]); // as in the other service
+  assert.equal(mine.likes.length, 3);
+  assert.deepEqual(mine.outside.apple, { at, ...profile });
+  assert.equal((await call("GET", "/api/edits", { cookie })).data.songs.length, 2);
+  const others = (await call("GET", "/api/me", { cookie: other })).data;
+  assert.deepEqual([others.likes, others.outside], [[], {}]);
+  assert.equal((await call("GET", "/api/plays?who=all", { cookie: other })).data.length, 0);
+  for (const bad of [{ source: "x" }, { at: "1" }, { skip: -1 }, { likes: [1] }, { likes: "abc" }, { songs: [{ apple: "x" }] }, { songs: "abc" }, { likes: Array(201).fill("a") }, { profile: {} }, { profile: { ...profile, recent: [["a", "b"]] } }, { profile: { ...profile, artists: [["a", -1]] } }]) {
+    assert.equal((await put(bad)).status, 400, JSON.stringify(bad).slice(0, 60));
+  }
+  await call("DELETE", "/api/outside", { cookie });
+  const after = (await call("GET", "/api/me", { cookie })).data;
+  assert.deepEqual([after.outside, after.likes.length], [{}, 3]);
 });

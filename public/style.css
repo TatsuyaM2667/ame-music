@@ -177,8 +177,8 @@ a.hit { position: static !important; } /* its ::after has to cover the row, not 
 .drop { display: grid; place-items: center; gap: 12px; padding: 32px 20px; margin-bottom: 20px; border: 2px dashed var(--edge); text-align: center; }
 .drop.over { border-color: var(--obi); background: var(--raised); }
 .drop p { margin: 0; }
-:is(.drop, .lyrics-page) [type="file"] { position: absolute; width: 1px; height: 1px; opacity: 0; }
-:is(.drop, .lyrics-page) label.btn:focus-within { outline: 2px solid var(--ink); outline-offset: 2px; }
+:is(.drop, .lyrics-page, .bring) [type="file"] { position: absolute; width: 1px; height: 1px; opacity: 0; }
+:is(.drop, .lyrics-page, .bring) label.btn:focus-within { outline: 2px solid var(--ink); outline-offset: 2px; }
 .adding { list-style: none; margin: 0 0 20px; padding: 0; }
 .adding li { display: grid; grid-template-columns: 72px minmax(0, 1fr) 40px; align-items: start; gap: 14px; padding: 14px 0; border-top: 1px solid rgb(255 255 255 / .1); }
 .adding .thumb { width: 72px; height: 72px; }
@@ -242,7 +242,6 @@ a.hit { position: static !important; } /* its ::after has to cover the row, not 
 .np .thumb { width: 84px; height: 84px; }
 .idle .np .name { white-space: normal; }
 .idle #like { visibility: hidden; }
-.from { margin-left: 10px; font-weight: 700; color: var(--obi); }
 /* another app plays: it has its own volume, and its sound cannot be drawn. foreign: it also has its own queue */
 .remote :is(#volume, #viz, #viz-btn), .foreign :is(#like, #shuffle, #mode, #queue) { visibility: hidden; }
 .outside .row { grid-template-columns: auto minmax(0, 1.4fr) minmax(0, 1fr) auto auto; }
@@ -380,13 +379,13 @@ dialog input { width: 100%; height: 44px; margin-top: 16px; padding: 0 12px; bor
   .row { grid-template-columns: auto minmax(0, 1fr) auto 40px 40px; gap: 0 10px; }
   .outside .row { grid-template-columns: auto minmax(0, 1fr) auto auto; }
   .outside .note { max-width: 30cqw; }
-  .row .time, .row a.note:not(.apple), .row .note:empty { display: none; }
+  .row .time, .row a.note, .row .note:empty { display: none; }
   .row > [data-like] { grid-column: 4; }
   .row > .round:last-child { grid-column: 5; }
   .outside .row > .round:last-child { grid-column: 4; }
   .wall { grid-template-columns: repeat(3, 1fr); }
 }
-@media (hover: none) { .row [data-like][aria-pressed="false"] { display: none; } }
+@media (hover: none) { .row [data-like][aria-pressed="false"] { visibility: hidden; } }
 
 /* ---- Phones: the obi moves to the bottom ---- */
 @media (max-width: 760px) {

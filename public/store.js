@@ -46,6 +46,7 @@ class Store extends EventTarget {
   admin = false;
   likes = new Set(); // "kind:id"
   playlists = [];
+  outside = {}; // what was brought over from Apple Music and Spotify, see import.js
 
   async load() {
     const me = await api("me");

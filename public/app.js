@@ -82,7 +82,7 @@ $("volume").oninput = (e) => setVolume(Number(e.target.value));
 player.addEventListener("track", () => {
   const t = player.shown ?? { title: "曲を選んでください", artist: "" };
   $("title").textContent = t.title;
-  $("artist").replaceChildren(t.artist, ...(player.via ? [h("span.from", null, player.via)] : []));
+  $("artist").textContent = t.artist;
   const art = cover(t.art, player.shown ? t.title : " ");
   art.id = "art";
   $("art").replaceWith(art);

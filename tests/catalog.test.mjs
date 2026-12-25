@@ -1,6 +1,6 @@
 import assert from "node:assert/strict";
 import test from "node:test";
-import { renameArtist, buildCatalog, splitArtists, station, tally, preferOwn, unowned } from "../public/catalog.js";
+import { finder, readExport, weigh, renameArtist, buildCatalog, splitArtists, station, tally, preferOwn, unowned } from "../public/catalog.js";
 
 const track = (key, artist, album) => ({ key, title: key, artist, album, art: null, added: 1 });
 
@@ -92,4 +92,25 @@ test("songs from Apple Music: known by key, not part of the library, and hidden 
 test("preferOwn: a song that we have plays from our own file, once", () => {
   const own = { title: "群青", artists: ["YOASOBI"] }, other = { title: "夜に駆ける", artists: ["YOASOBI"] };
   assert.deepEqual(preferOwn([{ title: "群青 ", artists: ["YOASOBI"] }, other, { title: "群青", artists: ["yoasobi"] }], [own]), [own, other]);
+});
+
+test("readExport: both kinds of Spotify's files, newest first, without podcasts and skipped songs", () => {
+  const { plays, liked } = readExport([
+    [{ endTime: "2026-01-02 03:04", artistName: "A", trackName: "old", msPlayed: 60000 }, { endTime: "2026-01-02 03:05", artistName: "A", trackName: "skipped", msPlayed: 900 }],
+    [{ ts: "2026-02-01T00:00:00Z", ms_played: 60000, master_metadata_track_name: "new", master_metadata_album_artist_name: "B" }, { ts: "2026-02-02T00:00:00Z", ms_played: 60000, master_metadata_track_name: null, episode_name: "talk" }],
+    { tracks: [{ artist: "C", album: "x", track: "liked", uri: "spotify:track:1" }] }, { other: 1 }, null,
+  ]);
+  assert.deepEqual(plays.map((p) => p.title), ["new", "old"]);
+  assert.equal(plays[1].at, Date.UTC(2026, 0, 2, 3, 4));
+  assert.deepEqual(liked, [{ title: "liked", artist: "C" }]);
+});
+
+test("finder and weigh: extras in titles do not matter, other artists do", () => {
+  const { tracks } = buildCatalog({ tracks: [track("Lemon", "米津玄師", "X"), track("春泥棒", "ヨルシカ, n-buna", "Y")] });
+  const find = finder(tracks);
+  assert.equal(find({ title: "Lemon (Remastered)", artist: "米津玄師" })?.key, "Lemon");
+  assert.equal(find({ title: "Lemon - 2020 Remaster", artist: "米津 玄師" })?.key, "Lemon");
+  assert.equal(find({ title: "春泥棒", artist: "n-buna" })?.key, "春泥棒");
+  assert.equal(find({ title: "Lemon", artist: "ほかの人" }), undefined);
+  assert.deepEqual(weigh(["A, B", "B"]), [["B", 2], ["A", 1]]);
 });

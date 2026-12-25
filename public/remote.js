@@ -75,8 +75,9 @@ export function accepts(song, report) {
 }
 
 /** What the user can do about an error of Apple's player. */
-export const advice = (reason) =>
-  ["MEDIA_LICENSE", "MEDIA_KEY", "MEDIA_SESSION", "MEDIA_CERTIFICATE", "WIDEVINE_CDM_EXPIRED"].includes(reason) ? "ブラウザがApple Musicの再生許可を得られませんでした。ブラウザを最新版に更新してください（Zenは1.28以降）"
+export const advice = (reason, text = "") =>
+  text.includes("NotSupportedError") ? "ブラウザのイコライザーや音量を変える拡張機能が、Apple Musicの再生を妨げています。その拡張機能を切るか、AMEの拡張機能を最新版にしてください"
+    : ["MEDIA_LICENSE", "MEDIA_KEY", "MEDIA_SESSION", "MEDIA_CERTIFICATE", "WIDEVINE_CDM_EXPIRED"].includes(reason) ? "ブラウザがApple Musicの再生許可を得られませんでした。ブラウザを最新版に更新してください（Zenは1.28以降）"
     : reason === "NOT_FOUND" || reason.startsWith("CONTENT_") ? "この曲はApple Musicで再生できません"
       : reason === "SUBSCRIPTION_ERROR" ? "Apple Musicの加入状況を確認してください"
         : reason === "DEVICE_LIMIT" ? "ほかの機器でApple Musicを再生中です" : `Apple Musicでエラーが起きました（${reason}）`;
@@ -108,14 +109,14 @@ player.addEventListener("order", async () => {
     if (over()) return;
   }
   note(`${song.title} / ${song.artist}: どのサービスでも再生できませんでした`);
-  if (webs.apple?.error?.id === song.apple) return toast(advice(webs.apple.error.reason));
+  if (webs.apple?.error?.id === song.apple) return toast(advice(webs.apple.error.reason, webs.apple.error.text));
   toast(phone ? (webs.apple ? "Apple Musicで再生できませんでした。アカウントの画面で、再生に使うアプリを選べます" : "Apple Musicにつながりません。通信状況を確認してください")
     : Object.keys(webs).length ? "再生できませんでした。ブラウザのApple MusicかSpotifyのタブを確認してください" : "ブラウザにつながりません。アカウントの画面から、拡張機能を入れてください");
 });
 
 const nudge = (i, service) => {
   if (i > 0 && webs[service] && !webs[service].clicked) toast(`ブラウザの${NAMES[service]}のタブを一度クリックしてください。音を出す許可になります`); // browsers' autoplay rule
-  else if (i === 1) toast(`${NAMES[service]}の準備を待っています`);
+  else if (i === 1) toast("再生の準備をしています");
 };
 
 /** Asks until the song plays: the web player may have to load first. */
@@ -129,7 +130,7 @@ async function askApple(song, over) {
     for (let n = 0; n < 12 && !over() && !useless(); n++) await wait(250);
     if (over()) return;
   }
-  if (refused() && !song.preview) toast(`${advice(webs.apple.error.reason)}${phone ? "" : "。Spotifyで探します"}`);
+  if (refused() && !song.preview) toast(`${advice(webs.apple.error.reason, webs.apple.error.text)}${phone ? "" : "。Spotifyで探します"}`);
   if (useless() && webs.apple.playing) order("Pause", song.apple); // the preview that started meanwhile
 }
 
@@ -176,12 +177,24 @@ setInterval(() => {
   if (song.by === "spotify" && player.remote.duration && left() < 0.7) player.next(true);
 }, 200);
 
+// Apps that play anything: browsers, what is built on them (Discord and others), and video players.
+const GENERAL = /firefox|zen|chrom|brave|vivaldi|opera|edge|librewolf|floorp|waterfox|epiphany|sandboxed|vlc|mpv|totem|showtime|celluloid|haruna|smplayer|kodi/i;
+
+/** Whether a report is about music. Those apps have to say so with the address of a music service or an audio file. */
+export function musical({ id, app, url }) {
+  if (!GENERAL.test(`${id} ${app}`)) return true;
+  const service = serviceOf(url);
+  return service ? service !== "YouTube" : /^file:.*\.(mp3|m4a|flac|ogg|opus|wav|aac)$/i.test(url ?? "");
+}
+
 let players = []; // the last MPRIS reports
-addEventListener("ame-players", ({ detail }) => take(players = detail));
+addEventListener("ame-players", ({ detail }) => take(players = detail.filter(musical)));
 addEventListener("ame-web", ({ detail }) => {
   if (!detail) webs = {}; // the browser is gone
   else {
-    const report = { service: "apple", ...JSON.parse(detail) }, before = webs[report.service];
+    const report = { service: "apple", ...JSON.parse(detail) };
+    if (report.answer) return answers.set(report.answer.ask, report.answer);
+    const before = webs[report.service];
     if (report.title === undefined) delete webs[report.service]; // its tab was closed
     else webs[report.service] = report;
     if (report.error && report.error.at !== before?.error?.at) note(`Apple Music ${report.error.id}: ${report.error.reason} ${report.error.text}`);
@@ -200,6 +213,26 @@ export function withWeb(reports, page) {
   return [...reports.filter((r) => r.title !== page.title && serviceOf(r.url) !== app),
     { ...page, id: page.service === "spotify" ? "web-spotify" : "web", app, url: SERVICES[app]({ ...page, apple: undefined }) }];
 }
+
+const answers = new Map();
+/** Asks a web player's page about the member's music, see extension/. Rejects when nobody answers. */
+export async function question(service, what, seconds = 15) {
+  if (!webs[service]) throw new Error(`ブラウザで${NAMES[service]}を開いてログインしてから、もう一度押してください`);
+  const ask = service === "spotify" ? `/${what}` : what;
+  answers.delete(ask);
+  order("Ask", ask);
+  for (let n = 0; n < seconds * 10 && !answers.has(ask); n++) await wait(100);
+  const found = answers.get(ask);
+  answers.delete(ask);
+  if (!found) throw new Error(`${NAMES[service]}から返事がありません。拡張機能を最新版（3.2）に入れ直してください`);
+  if (found.error) {
+    note(`${NAMES[service]} ${ask}: ${found.error}`);
+    throw new Error(`${NAMES[service]}から取り込めませんでした（${found.error}）`);
+  }
+  return found;
+}
+/** Whether a web player is there, with its login. */
+export const ready = (service) => Boolean(webs[service] && !webs[service].signedOut);
 
 let invited = false;
 function take(reports) {

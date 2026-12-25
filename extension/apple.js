@@ -62,8 +62,57 @@
     }
   }
 
+  // ---- What the member likes and hears here, when the app asks for it -------
+
+  const song = ({ id, attributes: a }) => ({
+    apple: String(a.playParams?.catalogId ?? id), title: a.name, artist: a.artistName, album: a.albumName ?? "", duration: (a.durationInMillis ?? 0) / 1000,
+    art: a.artwork?.url?.replace("{w}x{h}", "512x512") ?? null,
+  });
+  const get = async (path, params) => {
+    if (path.startsWith("/v1/me/") && !kit().isAuthorized) throw new Error("Apple Musicにログインしてください");
+    return (await kit().api.music(path, params)).data;
+  };
+  const songs = (page) => page.data.filter((s) => s.attributes).map(song).filter((s) => /^\d+$/.test(s.apple)); // own uploads have no such number
+
+  /** Id of the playlist that Apple fills with the member's favourites, or null. */
+  async function favouritesList() {
+    for (let offset = 0; ; offset += 100) {
+      const page = await get("/v1/me/library/playlists", { limit: 100, offset, "extend[library-playlists]": "tags" });
+      const hit = page.data.find((p) => p.attributes?.tags?.includes("favorited"));
+      if (hit || !page.next) return hit?.id ?? null;
+    }
+  }
+
+  // Nothing but these questions is answered, and none changes anything.
+  let favourites;
+  const answers = {
+    async favourites(offset) {
+      if (offset === "0") favourites = await favouritesList();
+      if (!favourites) return { songs: [], more: false };
+      const page = await get(`/v1/me/library/playlists/${favourites}/tracks`, { limit: 100, offset: Number(offset) });
+      return { songs: songs(page), more: Boolean(page.next) };
+    },
+    async recent(offset) {
+      const page = await get("/v1/me/recent/played/tracks", { limit: 30, offset: Number(offset), types: "songs,library-songs" });
+      return { songs: songs(page), more: Boolean(page.next) };
+    },
+    async often() {
+      return { artists: (await get("/v1/me/history/heavy-rotation", { limit: 10 })).data.map((r) => r.attributes?.artistName).filter(Boolean) };
+    },
+    async match(text) {
+      const page = await get(`/v1/catalog/${kit().storefrontId}/search`, { term: decodeURIComponent(text), types: "songs", limit: 5 });
+      return { songs: songs(page.results?.songs ?? { data: [] }) };
+    },
+  };
+  async function answer(ask) {
+    const [kind, text] = ask.split(":");
+    if (!Object.hasOwn(answers, kind)) return;
+    const found = await answers[kind](text).catch((e) => ({ error: String(e?.message ?? e).split("\n")[0].slice(0, 200) }));
+    postMessage({ ameReport: { answer: { ask, ...found } } }, location.origin);
+  }
+
   const run = {
-    Open: (_, id) => open(id),
+    Open: (_, id) => open(id), Ask: (_, what) => answer(what),
     Play: () => (OVER.includes(kit().playbackState) && own.id ? open(own.id) : kit().play()),
     Pause: () => kit().pause(),
     PlayPause: () => (read().playing ? run.Pause() : run.Play()),

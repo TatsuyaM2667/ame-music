@@ -122,3 +122,31 @@ export function station(tracks, taste, random = Math.random) {
   }
   return out;
 }
+
+// ---- Songs known by name only, from other services, see import.js ---------
+
+/** A title without what services add to it: "(feat. X)", "- Remastered 2011". */
+const bare = (title) => fold(title.replace(/\s*(?:[([（【].*|- .*(?:remaster|version|edit|mix|live).*)$/i, "")) || fold(title);
+
+/** Reads the files of Spotify's "download your data": { plays: [{ title, artist, at }], liked: [{ title, artist }] }, newest first. */
+export function readExport(files) {
+  const plays = files.filter(Array.isArray).flat().map((e) => ({
+    title: e?.master_metadata_track_name ?? e?.trackName, artist: e?.master_metadata_album_artist_name ?? e?.artistName,
+    at: Date.parse(e?.ts ?? `${e?.endTime?.replace(" ", "T")}Z`), ms: e?.ms_played ?? e?.msPlayed,
+  })).filter((p) => p.title && p.artist && p.ms >= 30_000 && p.at > 0); // counted like our own plays; podcasts have no title here
+  const liked = files.flatMap((f) => (Array.isArray(f?.tracks) ? f.tracks : [])).map((t) => ({ title: t.track, artist: t.artist })).filter((t) => t.title && t.artist);
+  return { plays: plays.sort((a, b) => b.at - a.at), liked };
+}
+
+/** How much each artist was heard, as [[name, n]], most first. */
+export function weigh(artists) {
+  const sums = new Map();
+  for (const name of artists.flatMap(splitArtists)) sums.set(name, (sums.get(name) ?? 0) + 1);
+  return [...sums].sort((a, b) => b[1] - a[1]).slice(0, 300);
+}
+
+/** Finds songs in `tracks` by title and artist. */
+export function finder(tracks) {
+  const own = new Map(tracks.flatMap((t) => t.artists.map((a) => [`${fold(a)}\0${bare(t.title)}`, t])));
+  return (song) => splitArtists(song.artist).map((a) => own.get(`${fold(a)}\0${bare(song.title)}`)).find(Boolean);
+}
