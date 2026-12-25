@@ -1,13 +1,13 @@
 {
   "manifest_version": 2,
   "name": "AME Music",
-  "version": "3.2",
+  "version": "3.3",
   "description": "Lets the AME Music desktop app play songs in this browser's Apple Music or Spotify tab.",
   "browser_specific_settings": { "gecko": { "id": "spotify@ame-music.pages.dev", "strict_min_version": "128.0" } },
   "permissions": ["https://music.apple.com/*", "https://open.spotify.com/*"],
   "background": { "scripts": ["background.js"] },
   "content_scripts": [
-    { "matches": ["https://music.apple.com/*", "https://open.spotify.com/*"], "js": ["guard.js"], "world": "MAIN", "run_at": "document_start", "all_frames": true },
+    { "matches": ["https://music.apple.com/*"], "js": ["guard.js"], "world": "MAIN", "run_at": "document_start", "all_frames": true },
     { "matches": ["https://music.apple.com/*"], "js": ["apple.js"], "world": "MAIN" },
     { "matches": ["https://music.apple.com/*"], "js": ["content.js"], "run_at": "document_start" },
     { "matches": ["https://open.spotify.com/*"], "js": ["spotify.js"] }

@@ -224,7 +224,7 @@ export async function question(service, what, seconds = 15) {
   for (let n = 0; n < seconds * 10 && !answers.has(ask); n++) await wait(100);
   const found = answers.get(ask);
   answers.delete(ask);
-  if (!found) throw new Error(`${NAMES[service]}から返事がありません。拡張機能を最新版（3.2）に入れ直してください`);
+  if (!found) throw new Error(`${NAMES[service]}から返事がありません。拡張機能を最新版に入れ直してください`);
   if (found.error) {
     note(`${NAMES[service]} ${ask}: ${found.error}`);
     throw new Error(`${NAMES[service]}から取り込めませんでした（${found.error}）`);

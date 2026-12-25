@@ -770,7 +770,7 @@ async function account() {
         h("p.hint", null, "AMEの中で最後まで聴くにはApple Musicへのログインが必要です。ログインはAppleのページで行います。うまくいかないときは、上でアプリを選んでください。"),
         h("div.actions", null, button("Apple Musicを開いてログイン", null, () => bridge.postMessage("apple")),
           button("不具合の記録をコピー", null, () => bridge.postMessage("log")))]
-        : [h("p.hint", null, "ログイン済みのブラウザのタブで再生します。拡張機能を一度入れてください（ZenなどFirefox系）。前のものを入れた場合も入れ直してください（最新は3.2）。"),
+        : [h("p.hint", null, "ログイン済みのブラウザのタブで再生します。拡張機能を一度入れてください（ZenなどFirefox系）。前のものを入れた場合も入れ直してください（最新は3.3）。"),
           h("div.actions", null, h("a.btn", { href: "/ame-apple.xpi" }, "ブラウザに拡張機能を入れる"),
             button("不具合の記録をコピー", null, () => attempt(async () => { await navigator.clipboard.writeText(record()); toast("不具合の記録をコピーしました"); })))]))),
     bringOver(),
